@@ -1,4 +1,4 @@
-// Parts follow Android (Apache-2.0), see NOTICE
+// Parts follow Android (Apache-2.0) and fontkit (MIT), see NOTICE
 //! TrueType: outlines, metrics and a small glyph cache.
 use super::geom::*;
 use super::raster::Mask;
@@ -678,8 +678,7 @@ impl Font {
                 let x = g[idx as usize];
                 if x == 0xffff { (2usize, false) } else { (aat_lookup(d, ct, x).map_or(1, |v| v as usize), true) }
             };
-            if cls >= ncls { let _ = present; }
-            let c = cls.min(ncls - 1);
+            let c = if cls < ncls { cls } else { 1 };
             let row = sa + (state * ncls + c) * 2;
             if row + 2 > d.len() { break; }
             let ei = u16b(d, row) as usize;
@@ -1112,6 +1111,19 @@ mod tests {
         assert_eq!(run("homehome", 0.).0, [home, home]);
         // a view that runs from right to left asks the rules for all scripts, and they know these pictures, too
         for (s, g) in [("home", home), ("home_work", work)] { assert_eq!(look(s, 0., Way::Look(Base::Right)), (vec![g], 1)); }
+    }
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn apple_colour_emoji() {
+        let path = ["/System/Library/Fonts/Apple Color Emoji.ttc", "/Library/Fonts/Apple Color Emoji.ttc"].iter().find(|p| std::path::Path::new(p).exists()).copied().unwrap_or("/System/Library/Fonts/Apple Color Emoji.ttc");
+        let d: &'static [u8] = Box::leak(std::fs::read(path).unwrap().into_boxed_slice());
+        let f = Rc::new(Font::open(d, 0, path, 1).unwrap());
+        assert!(f.color(f.glyph(0x1f600)).is_some());
+        for s in ["🇨🇳", "👍🏽", "1️⃣", "🏳️‍🌈", "👨‍👩‍👧"] {
+            let gs: Vec<u16> = s.chars().map(|c| f.glyph(c as u32)).collect();
+            let g = f.morx_ligature(&gs).unwrap_or_else(|| panic!("no ligature for {s}"));
+            assert!(f.color(g).is_some(), "{s}");
+        }
     }
     #[test]
     fn letters_next_to_letters() {
