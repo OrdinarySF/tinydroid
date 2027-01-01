@@ -573,10 +573,13 @@ impl Font {
         if (m[0] | if free { m[1] } else { 0 }) >> c & 1 != 0 { long as usize } else { 0 }
     }
     /// PNG strike of a colour glyph: (png, bearing x, bearing y, ppem)
-    pub fn color(&self, g: u16) -> Option<(&'static [u8], f32, f32, f32)> {
-        if self.cbdt.0 != 0 { if let Some(c) = self.color_cbdt(g) { return Some(c); } }
-        if !self.sbix.is_empty() { return Self::color_sbix(self.sbix, self.ng, g); }
-        None
+    pub fn color(&self, g: u16) -> Option<(&'static [u8], f32, f32, f32)> { self.bitmap(g).map(|(c, _)| c) }
+    /// Bit 1 of the sbix flags asks for the outline on top of the bitmap.
+    /// It applies only when that table supplied the picture.
+    pub(super) fn bitmap(&self, g: u16) -> Option<((&'static [u8], f32, f32, f32), bool)> {
+        if self.cbdt.0 != 0 { if let Some(c) = self.color_cbdt(g) { return Some((c, false)); } }
+        if self.sbix.is_empty() { return None; }
+        Some((Self::color_sbix(self.sbix, self.ng, g)?, u16b(self.sbix, 2) & 2 != 0))
     }
     fn color_cbdt(&self, g: u16) -> Option<(&'static [u8], f32, f32, f32)> {
         let (l, t) = self.cbdt;
