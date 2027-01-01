@@ -724,8 +724,8 @@ impl Font {
                         if act & 0x8000_0000 != 0 { break; }
                     }
                 }
-                if flags & 0x4000 != 0 { continue; }
             }
+            if current.is_some() && flags & 0x4000 != 0 { continue; }
             pos += 1;
         }
         Some(())
@@ -1189,6 +1189,27 @@ mod tests {
             f.morx = table(words);
             assert_eq!(f.morx_ligature(&[1, 2]), expected);
         }
+    }
+    #[test]
+    fn apple_colour_emoji_deleted_glyph_dont_advance() {
+        let mut f = Font::open(include_bytes!("icons.ttf"), 0, "icons", 1).unwrap();
+        // Type 4 deletes glyph 4. Type 2 must visit the marker twice to return
+        // to state 1, where glyph 2 completes the ligature with glyph 1.
+        let words: &[u16] = &[
+            2, 0, 0, 1, 0, 1, 0, 168, 0, 0, 0, 2,
+            0, 20, 0, 4, 0, 1, 8, 4, 1, 0xffff,
+            0, 132, 0, 2, 0, 1,
+            0, 6, 0, 28, 0, 38, 0, 74, 0, 104, 0, 112, 0, 118,
+            8, 1, 2, 4, 5,
+            0, 0, 0, 0, 1, 0,
+            0, 0, 2, 0, 0, 4,
+            0, 0, 3, 0, 0, 0,
+            0, 0, 0, 1, 0x8000, 0, 2, 0x4000, 0, 1, 0, 0, 0, 0xa000, 0,
+            0, 0, 0x8000, 0,
+            0, 0, 0, 3,
+        ];
+        f.morx = Box::leak(words.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>().into_boxed_slice());
+        assert_eq!(f.morx_ligature(&[1, 4, 2]), Some(3));
     }
     #[test]
     fn apple_colour_emoji_stores() {
