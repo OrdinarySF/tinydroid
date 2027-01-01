@@ -599,7 +599,7 @@ impl Font {
     }
     /// Apple's `sbix` table: PNG strikes per glyph, with the largest strike used for sharp scaling.
     fn color_sbix(&self, g: u16, depth: u8) -> Option<(&'static [u8], f32, f32, f32)> {
-        if g >= self.ng || depth > 1 { return None; }
+        if g >= self.ng || depth > 16 { return None; }
         let (t, d) = (self.sbix, self.d);
         if t + 8 > d.len() { return None; }
         let n = (u32b(d, t + 4) as usize).min(d.len().saturating_sub(t + 8) / 4);
@@ -659,7 +659,7 @@ impl Font {
                         for x in g.iter_mut() {
                             if *x != 0xffff { if let Some(v) = aat_lookup(d, base, *x) { if v != 0 { *x = v; } } }
                         }
-                    } else if kind == 2 && self.morx_apply(d, sub + 12, cov & 0x4000_0000 != 0, &mut g) {
+                    } else if kind == 2 && self.morx_apply(d, sub + 12, sub.saturating_add(len).min(d.len()), cov & 0x4000_0000 != 0, &mut g) {
                         g.retain(|&x| x != 0xffff);
                     }
                 }
@@ -671,7 +671,7 @@ impl Font {
         }
         if g.len() == 1 { Some(g[0]) } else { None }
     }
-    fn morx_apply(&self, d: &'static [u8], data: usize, reverse: bool, g: &mut Vec<u16>) -> bool {
+    fn morx_apply(&self, d: &'static [u8], data: usize, end: usize, reverse: bool, g: &mut Vec<u16>) -> bool {
         let ncls = u32b(d, data) as usize;
         if ncls == 0 { return false; }
         let (ct, sa, et) = (data + u32b(d, data + 4) as usize, data + u32b(d, data + 8) as usize, data + u32b(d, data + 12) as usize);
@@ -681,9 +681,9 @@ impl Font {
         let mut ops = 1_000_000usize;
         let mut idx: isize = if reverse { g.len() as isize - 1 } else { 0 };
         let dir: isize = if reverse { -1 } else { 1 };
-        let end = g.len() as isize;
-        while if dir > 0 { idx <= end } else { idx >= -1 } {
-            let (cls, present) = if idx == end || idx == -1 { (0usize, false) } else {
+        let glen = g.len() as isize;
+        while if dir > 0 { idx <= glen } else { idx >= -1 } {
+            let (cls, present) = if idx == glen || idx == -1 { (0usize, false) } else {
                 let x = g[idx as usize];
                 if x == 0xffff { (2usize, false) } else { (aat_lookup(d, ct, x).map_or(1, |v| v as usize), true) }
             };
@@ -704,19 +704,23 @@ impl Font {
                     let mut popped: Vec<usize> = vec![];
                     let mut lig_glyphs: Vec<usize> = vec![];
                     while !last {
+                        if ops == 0 { break; }
+                        ops -= 1;
                         let Some(cg) = stack.pop() else { break; };
                         popped.push(cg);
-                        let act = u32b(d, actions + ai * 4);
+                        let ao = actions.saturating_add(ai.saturating_mul(4));
+                        if ao + 4 > end || ao + 4 > d.len() { break; }
+                        let act = u32b(d, ao);
                         ai += 1;
                         last = act & 0x8000_0000 != 0;
                         let store = act & 0x4000_0000 != 0;
                         let off = (((act & 0x3fff_ffff) << 2) as i32) >> 2;
                         let ca = comps as isize + (off as isize + g[cg] as isize) * 2;
-                        if ca < 0 || ca as usize + 2 > d.len() { break; }
-                        li += u16b(d, ca as usize) as usize;
+                        if ca < 0 || ca as usize + 2 > end || ca as usize + 2 > d.len() { break; }
+                        li = li.saturating_add(u16b(d, ca as usize) as usize);
                         if last || store {
-                            let la = ligs + li * 2;
-                            if la + 2 > d.len() { break; }
+                            let la = ligs.saturating_add(li.saturating_mul(2));
+                            if la + 2 > end || la + 2 > d.len() { break; }
                             let le = u16b(d, la);
                             if popped.len() > 1 { for &p in &popped[..popped.len() - 1] { g[p] = 0xffff; } }
                             g[cg] = le;
@@ -889,7 +893,8 @@ impl Shaper {
             all.push((f.glyph(d), j));
         }
         let one = |v: &[(u16, usize)]| if v.len() > 1 { f.ligature(b"DFLT", b"ccmp", &v.iter().map(|x| x.0).collect::<Vec<_>>()).map(|(q, u)| (q, v[u - 1].1 - i)) } else { None };
-        one(&gs).or_else(|| one(&all)).or_else(|| if gs.len() > 1 { f.morx_ligature(&gs.iter().map(|x| x.0).collect::<Vec<_>>()).map(|q| (q, gs.last().unwrap().1 - i)) } else { None })
+        if let Some(x) = one(&gs).or_else(|| one(&all)) { return Some(x); }
+        (2..=gs.len()).rev().find_map(|k| f.morx_ligature(&gs[..k].iter().map(|x| x.0).collect::<Vec<_>>()).map(|q| (q, gs[k - 1].1 - i)))
     }
     /// Lay out a part of a UTF-16 text; what is around it matters where letters join. `adv`, if given, gets one advance per unit.
     pub fn shape(&mut self, all: &[u16], part: std::ops::Range<usize>, p: &super::paint::Paint, face: &Face, mut adv: Option<&mut Vec<f32>>, way: Way) -> Run {
@@ -1135,6 +1140,9 @@ mod tests {
             let g = f.morx_ligature(&gs).unwrap_or_else(|| panic!("no ligature for {s}"));
             assert!(f.color(g).is_some(), "{s}");
         }
+        let pair = f.morx_ligature(&[f.glyph(0x1f44d), f.glyph(0x1f3fd)]).unwrap();
+        let t: Vec<u16> = "👍🏽\u{200d}🦄".encode_utf16().collect();
+        assert_eq!(Shaper::picture(&f, &t, 0, 2, f.glyph(0x1f44d)), Some((pair, 5)));
     }
     #[test]
     fn letters_next_to_letters() {
