@@ -618,7 +618,11 @@ impl Font {
         if rec.len() < 10 { return None; }
         let (bx, by) = (i16b(rec, 0) as f32, i16b(rec, 2) as f32);
         match &rec[4..8] {
-            b"png " => Some((&rec[8..], bx, ppem + by, ppem)),
+            b"png " => {
+                let png = &rec[8..];
+                let h = if png.len() >= 24 { u32b(png, 20) as f32 } else { ppem };
+                Some((png, bx, h + by, ppem))
+            }
             // `dupe`/`flip` point at another glyph that has the bitmap.
             b"dupe" | b"flip" => { let other = u16b(rec, 8); if other == g { None } else { self.color_sbix(other, depth + 1) } }
             _ => None,
@@ -650,7 +654,7 @@ impl Font {
                         for x in g.iter_mut() {
                             if *x != 0xffff { if let Some(v) = aat_lookup(d, base, *x) { if v != 0 { *x = v; } } }
                         }
-                    } else if kind == 2 && self.morx_apply(d, sub + 12, cov & 0x400000 != 0, &mut g) {
+                    } else if kind == 2 && self.morx_apply(d, sub + 12, cov & 0x4000_0000 != 0, &mut g) {
                         g.retain(|&x| x != 0xffff);
                     }
                 }
