@@ -39,6 +39,10 @@ pub trait Front {
     fn turned(&mut self, w: i32, h: i32);
     /// Lines of the part `all` of the picture; `more`: another part follows
     fn show(&mut self, all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool);
+    #[cfg(browser_video)]
+    fn kept(&mut self, w: i32, h: i32) -> Option<tinydroid_core::vm::Sheets>;
+    #[cfg(browser_video)]
+    fn there(&mut self);
     fn title(&mut self, _t: &str) {}
     /// Ask somebody for a file. False: there is no way to
     fn pick(&mut self) -> bool { false }
@@ -53,13 +57,38 @@ pub struct Serve { l: TcpListener, c: Option<Client>, pub data: String, pub open
 struct Gift { f: std::fs::File, part: String, dir: String, name: String, left: u64 }
 /// `busy`: so many parts of the picture are on their way to the window; `new`: it has not got any yet; `held`: the keys that are down there;
 /// `long`: what has come of a message that is in pieces
-struct Client { #[cfg(target_os = "macos")] frame: Option<crate::os::frame::Frame>, literal: bool, long: (u8, Vec<u8>), gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool, held: Vec<i32> }
+struct Client {
+    #[cfg(browser_video)] video: Option<Box<crate::os::encode::Video>>,
+    #[cfg(target_os = "macos")] frame: Option<crate::os::frame::Frame>, literal: bool, long: (u8, Vec<u8>), gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool, held: Vec<i32> }
 /// So long can a message from the page be. Files come in pieces of 32 KiB, so this is for texts.
 const MOST: usize = 16 << 20;
 fn sha1(d: &[u8]) -> Vec<u8> { let mut h = tinydroid_core::crypto::Hash::new(tinydroid_core::crypto::SHA1); h.update(d); h.finish() }
 fn b64(d: &[u8]) -> String { let a = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; d.chunks(3).map(|c| { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; (0..4).map(|i| if i <= c.len() { a[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }).collect::<String>() }).collect() }
 impl Client {
-    fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client { #[cfg(target_os = "macos")] frame: None, literal: std::env::var_os("TINYDROID_LITERAL_ROWS").is_some(), long: (0, vec![]), gift: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true, held: vec![] } }
+    fn video(&self) -> bool {
+        #[cfg(browser_video)]
+        if self.video.is_some() { return true; }
+        false
+    }
+    #[cfg(browser_video)]
+    fn pictures(&mut self, m: &mut Machine) {
+        while self.out.is_empty() {
+            let Some((id, key, packet)) = self.video.as_mut().and_then(|v| v.packet()) else { break; };
+            // Width 0 is audio. Reserve 65535 for one complete Annex B access unit.
+            self.piece(2, &[255, 255, key as u8, 0], false);
+            self.piece(0, &id.to_le_bytes(), false);
+            self.piece(0, &packet, true);
+            if !self.flow() { break; }
+        }
+        if self.video.as_ref().is_some_and(|v| v.failed) {
+            self.video = None;
+            self.send(1, b"pixels");
+            m.expose(IRect::new(0, 0, i32::MAX >> 1, i32::MAX >> 1));
+        }
+    }
+    fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client {
+        #[cfg(browser_video)] video: None,
+        #[cfg(target_os = "macos")] frame: None, literal: std::env::var_os("TINYDROID_LITERAL_ROWS").is_some(), long: (0, vec![]), gift: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true, held: vec![] } }
     fn send(&mut self, op: u8, d: &[u8]) { self.piece(op, d, true) }
     /// A message can come in pieces: the first one says what it is, the others are 0.
     fn piece(&mut self, op: u8, d: &[u8], last: bool) {
@@ -87,12 +116,23 @@ impl Client {
         let local = matches!(host.rsplit_once(':').map_or(host.as_str(), |x| x.0), "localhost" | "127.0.0.1" | "[::1]");
         if local && q.starts_with("GET /ws ") && get("Origin") == format!("http://{host}") {
             let k = b64(&sha1(format!("{}258EAFA5-E914-47DA-95CA-C5AB0DC85B11", get("Sec-WebSocket-Key")).as_bytes()));
-            self.out.extend(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {k}\r\n\r\n").bytes());
+            let protocol = "";
+            #[cfg(browser_video)]
+            let protocol = match get("Sec-WebSocket-Protocol").as_str() {
+                p @ ("td-h264" | "td-h265") if get("X-TinyDroid-Frame") != "1" => {
+                    self.video = Some(Box::new(crate::os::encode::Video::new(p == "td-h265")));
+                    if p == "td-h265" { "Sec-WebSocket-Protocol: td-h265\r\n" } else { "Sec-WebSocket-Protocol: td-h264\r\n" }
+                }
+                _ => protocol,
+            };
+            self.out.extend(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {k}\r\n{protocol}\r\n").bytes());
             #[cfg(target_os = "macos")]
             if get("X-TinyDroid-Frame") == "1" { self.frame = crate::os::frame::Frame::open(); }
             self.up = true;
         } else {
             let (st, b) = if local && q.starts_with("GET / ") { ("200 OK", lang::page(include_str!("serve.html")).replace("/* gamepad */", include_str!("../../web/www/gamepad.js"))) } else { ("404 Not Found", String::new()) };
+            #[cfg(browser_video)]
+            let b = b.replace("/* video */", include_str!("serve/video.js"));
             self.out.extend(format!("HTTP/1.1 {st}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n{b}", b.len()).bytes());
         }
         true
@@ -165,7 +205,7 @@ impl Serve {
 }
 impl Front for Serve {
     /// Descriptors for `resume`, which keep the window connected over the change to another app.
-    fn keep(&mut self) -> Option<String> { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; let mut s = f(raw(&self.l)); if let Some(c) = &self.c { if c.up && c.out.is_empty() { s += &format!(",{},{}", f(raw(&c.s)), c.sound as i32); #[cfg(target_os = "macos")] if c.frame.is_some() { s += ",shm"; } } } Some(s) }
+    fn keep(&mut self) -> Option<String> { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; let mut s = f(raw(&self.l)); if let Some(c) = &self.c { if c.up && c.out.is_empty() && !c.video() { s += &format!(",{},{}", f(raw(&c.s)), c.sound as i32); #[cfg(target_os = "macos")] if c.frame.is_some() { s += ",shm"; } } } Some(s) }
     fn opened(&mut self) -> Option<String> { self.open.take() }
     /// The window of a Mac has a dialog for files, and sends what somebody chooses there as the page sends what is dropped on it. A page may open none without a click of its own.
     fn pick(&mut self) -> bool {
@@ -179,6 +219,11 @@ impl Front for Serve {
         let mut l = more;
         l.push((raw(&self.l), false));
         if let Some(c) = &self.c { l.push((raw(&c.s), !c.out.is_empty())); }
+        #[cfg(browser_video)]
+        let ns = if let Some((fd, time)) = self.c.as_ref().filter(|c| c.out.is_empty()).and_then(|c| c.video.as_ref()?.alarm()) {
+            l.push((fd, false));
+            ns.min(time)
+        } else { ns };
         crate::os::sock::wait(&l, ns);
     }
     fn tell(&mut self, s: &str) { if let Some(c) = &mut self.c { if c.up { c.send(1, s.as_bytes()); } } }
@@ -200,6 +245,8 @@ impl Front for Serve {
         let c = match &mut self.c { Some(c) => c, None => return };
         // (it may know from an app that was there before that somebody writes)
         if std::mem::take(&mut c.new) { c.send(1, format!("fps {}", m.vm.ext.fw.pulse.rate).as_bytes()); c.send(1, format!("typing {}", m.vm.ext.fw.keymap.typing as i32).as_bytes()); m.expose(IRect::new(0, 0, i32::MAX >> 1, i32::MAX >> 1)); }
+        #[cfg(browser_video)]
+        if c.video() { c.pictures(m); }
         let mut ok = c.flow();
         while let Some((op, d)) = c.next() {
             if op == 8 { ok = false; break; }
@@ -211,6 +258,11 @@ impl Front for Serve {
                 continue;
             }
             let s = String::from_utf8_lossy(&d).into_owned();
+            #[cfg(browser_video)]
+            if let Some(v) = &mut c.video {
+                if s == "pixels" { v.failed = true; continue; }
+                if let Some(id) = s.strip_prefix("paint ").and_then(|v| v.parse().ok()) { v.painted(id); continue; }
+            }
             let w: Vec<&str> = s.splitn(2, ' ').collect();
             let v: Vec<f32> = w.get(1).map_or(vec![], |x| x.split(' ').filter_map(|n| n.parse().ok()).collect());
             match (w[0], v.len()) {
@@ -218,14 +270,32 @@ impl Front for Serve {
                 ("done", _) => { let r = c.gift.take().and_then(|g| g.done()); match r { Some((n, true)) => self.open = Some(format!("/data/app/{n}")), r => { tinydroid_core::fw::sysui::toast(&mut m.vm, &r.map_or(tr!("The file can't be copied").into(), |x| tr!("Copied to Downloads: {0}", x.0)), 5000); } } }
                 ("ok", _) => c.busy = c.busy.saturating_sub(1), ("sound", _) => c.sound = true, ("turn", _) => m.turn(""), ("meter", _) => m.tell("Ltinydroid/Prefs;", "meter(Ljava/lang/String;)V", ""), ("fps", 1) => m.fps(v[0] as u32), ("t", 3) => m.touch(v[0] as i32, v[1], v[2]), ("w", 5) => m.wheel(v[0], v[1], v[2], v[3], v[4] != 0.), ("k", 3) => { let k = v[1] as i32; if !tinydroid_core::keymap::PAD.contains(&k) { c.held.retain(|h| *h != k); if v[0] == 0. { c.held.push(k); } } m.key(v[0] as i32, k, v[2] as i32); } ("x", _) => m.text(w.get(1).unwrap_or(&"")), ("c", _) => m.compose(w.get(1).unwrap_or(&"")), _ => {} }
         }
+        #[cfg(browser_video)]
+        if ok && c.video.as_ref().is_some_and(|v| v.failed) { c.pictures(m); }
         if !ok { self.part(m); }
     }
     /// One picture on its way at a time: a slow window skips, it does not lag. Nobody there: nothing is drawn.
-    fn ready(&self) -> bool { self.c.as_ref().map_or(false, |c| c.up && c.busy == 0 && !c.new && c.out.is_empty()) }
+    fn ready(&self) -> bool {
+        let Some(c) = &self.c else { return false; };
+        if !c.up || c.new || !c.out.is_empty() { return false; }
+        #[cfg(browser_video)]
+        if let Some(v) = &c.video { return v.ready(); }
+        c.busy == 0
+    }
+    #[cfg(browser_video)]
+    fn kept(&mut self, w: i32, h: i32) -> Option<tinydroid_core::vm::Sheets> {
+        self.c.as_mut()?.video.as_mut()?.kept(w, h)
+    }
+    #[cfg(browser_video)]
+    fn there(&mut self) { if let Some(v) = self.c.as_mut().and_then(|c| c.video.as_mut()) { v.submit(); } }
     /// New lines, as runs of equal pixels and of others
     fn show(&mut self, all: &IRect, part: &IRect, px: &[u8], stride: usize, _more: bool) {
         let screen = self.size;
         let c = match &mut self.c { Some(c) => c, None => return };
+        // The encoder needs complete RGBA pictures. On a 16-bit screen
+        // ask for a full lossless refresh through the usual path instead.
+        #[cfg(browser_video)]
+        if let Some(v) = &mut c.video { v.failed = true; return; }
         let w = part.w() as usize;
         let short = stride < w * 4;
         #[cfg(target_os = "macos")]
@@ -308,6 +378,25 @@ mod tests {
         o.extend(k);
         o.extend(d.iter().enumerate().map(|(i, x)| x ^ k[i % 4]));
         o
+    }
+    #[cfg(browser_video)]
+    #[test]
+    fn only_an_opted_in_local_page_gets_video() {
+        for (origin, protocol, expected) in [
+            ("http://localhost", "", false),
+            ("http://localhost", "td-h265", true),
+            ("http://localhost", "td-h264", true),
+            ("http://localhost", "unknown", false),
+            ("http://other", "td-h264", false),
+        ] {
+            let mut c = client();
+            c.up = false;
+            c.inp = format!("GET /ws HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n").into_bytes();
+            c.hello();
+            assert_eq!(c.up, origin == "http://localhost");
+            assert_eq!(c.video(), expected);
+            assert_eq!(String::from_utf8_lossy(&c.out).contains("Sec-WebSocket-Protocol:"), expected);
+        }
     }
     #[test]
     fn long_messages() {
