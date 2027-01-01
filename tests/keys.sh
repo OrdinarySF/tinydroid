@@ -162,6 +162,26 @@ HAND = """<script>onload = async () => {
   all.length = 0; c.focus(); await frame(); await frame();
   pad.buttons[0].pressed = true; await frame(); await frame(); c.blur();
   r.push('gamepad: ' + all.join(', '));
+  if (!web) {
+    const rect = (x, red, n = 1) => {
+      const d = new ArrayBuffer(20);
+      new Uint16Array(d).set([3, 1, x, 0, n, 1]);
+      new Uint32Array(d, 12).set([n, 0xff000000 | red]);
+      hears(d);
+    };
+    all.length = 0;
+    rect(0, 1, 3); // a complete picture before the negotiation
+    hears('stream 3');
+    rect(0, 2); rect(1, 3); hears('frame 1');
+    rect(0, 4); hears('frame 2');
+    rect(2, 5); // not part of either complete picture
+    await frame();
+    const reds = () => Array.from(c.getContext('2d').getImageData(0, 0, 3, 1).data).filter((_, i) => i % 4 === 0).join();
+    if (reds() !== '4,3,1' || all.join() !== 'ok,paint 2') r.push('batch: ' + reds() + ' ' + all);
+    hears('frame 3');
+    await frame();
+    if (reds() !== '4,3,5' || all.join() !== 'ok,paint 2,paint 3') r.push('last: ' + reds() + ' ' + all);
+  }
   await fetch(web ? 'web' : 'serve', { method: 'POST', body: r.join('\\n') }); if (!web) location.href = 'web.html';
 };</script>"""
 WANT = """a letter: k 0 51 0, k 0 51 0, k 0 51 0, k 1 51 0
