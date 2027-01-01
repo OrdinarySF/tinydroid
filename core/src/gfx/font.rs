@@ -615,9 +615,12 @@ impl Font {
         let mut best = None;
         let mut ppem = 0;
         for i in 0..n {
-            let o = 8 + i * 4;
-            let end = if i + 1 == n { d.len() } else { u32b(d, o + 4) as usize };
-            let Some(s) = d.get(u32b(d, o) as usize..end) else { continue; };
+            // Strikes are listed by size and can lie in any order in the file.
+            // Each ends at its own last glyph offset.
+            let start = u32b(d, 8 + i * 4) as usize;
+            if start < 8 + n * 4 { continue; }
+            let Some(s) = d.get(start..) else { continue };
+            let Some(s) = s.get(..u32b(s, 4 + ng as usize * 4) as usize) else { continue };
             let p = u16b(s, 0);
             if p > ppem && record(s, g).is_some() { best = Some(s); ppem = p; }
         }
@@ -1271,6 +1274,14 @@ mod tests {
         d[112..116].copy_from_slice(b"png ");
         assert_eq!(Font::color_sbix(&d, 3, 0), Some((&d[64..88], 0., 29., 32.)));
         assert_eq!(Font::color_sbix(&d, 3, 1).unwrap().3, 64.);
+        // The directory still lists 32 before 64, but the 64 ppem strike comes first in the file.
+        let mut swapped = d.clone();
+        swapped[16..].rotate_left(72);
+        swapped[11] = 68;
+        swapped[15] = 16;
+        assert_eq!(Font::color_sbix(&swapped, 3, 0), Some((&d[64..88], 0., 29., 32.)));
+        assert_eq!(Font::color_sbix(&swapped, 3, 1).unwrap().3, 64.);
+        assert_eq!(Font::color_sbix(&swapped[..139], 3, 0), None);
         d[55] = 0;
         assert_eq!(Font::color_sbix(&d, 3, 0), None);
     }
