@@ -17,7 +17,7 @@ pub(super) fn u32b(d: &[u8], o: usize) -> u32 { (u16b(d, o) as u32) << 16 | u16b
 
 pub struct Font {
     pub d: &'static [u8], pub id: u32, glyf: usize, loca: usize, long: bool, hmtx: usize, nh: u16, cmap: usize, cfmt: u16, pub upem: f32, pub ng: u16,
-    pub asc: f32, pub desc: f32, pub gap: f32, pub weight: u16, pub italic: bool, pub(super) kern: usize, cff: Option<Cff>, cbdt: (usize, usize), pub(super) colr: (usize, usize), pub path: String,
+    pub asc: f32, pub desc: f32, pub gap: f32, pub weight: u16, pub italic: bool, pub(super) kern: usize, cff: Option<Cff>, cbdt: (usize, usize), sbix: usize, pub(super) colr: (usize, usize), pub path: String,
     ascii: [u16; 128], under: (f32, f32), pub top: f32, pub bottom: f32, ttc: usize, var: Option<Var>,
     // substitutions of glyphs and their positions, and where those of a feature are, once somebody has asked
     pub(super) subst: usize, pub(super) place: usize, asked: RefCell<Vec<([u8; 4], [u8; 4], Rc<Vec<usize>>)>>,
@@ -201,7 +201,7 @@ impl Font {
         let mut f = Font {
             d, id, glyf: t(b"glyf"), loca: t(b"loca"), long: i16b(d, head + 50) != 0, hmtx: t(b"hmtx"), nh: u16b(d, hhea + 34).max(1), cmap: best.1, cfmt: best.2, upem,
             ng: u16b(d, t(b"maxp") + 4), asc: -(i16b(d, hhea + 4) as f32) / upem, desc: -(i16b(d, hhea + 6) as f32) / upem, gap: i16b(d, hhea + 8) as f32 / upem,
-            weight: if os2 != 0 { u16b(d, os2 + 4) } else { 400 }, italic: os2 != 0 && u16b(d, os2 + 62) & 1 != 0, kern: t(b"kern"), cff, cbdt: (t(b"CBLC"), t(b"CBDT")), colr: (t(b"COLR"), t(b"CPAL")), path: path.into(), ascii: [0; 128],
+            weight: if os2 != 0 { u16b(d, os2 + 4) } else { 400 }, italic: os2 != 0 && u16b(d, os2 + 62) & 1 != 0, kern: t(b"kern"), cff, cbdt: (t(b"CBLC"), t(b"CBDT")), sbix: t(b"sbix"), colr: (t(b"COLR"), t(b"CPAL")), path: path.into(), ascii: [0; 128],
             under: if post != 0 { (-(i16b(d, post + 8) as f32) / upem, i16b(d, post + 10) as f32 / upem) } else { (0.1, 0.05) },
             top: -(i16b(d, head + 42) as f32) / upem, bottom: -(i16b(d, head + 38) as f32) / upem, ttc, var: None, subst: t(b"GSUB"), place: t(b"GPOS"), asked: Default::default(), pairs: Default::default(), joins: Cell::new(None), lang: Cell::new((0, false)), plans: Default::default(),
         };
@@ -287,7 +287,7 @@ impl Font {
     /// Advance in ems.
     pub fn advance(&self, g: u16) -> f32 { (u16b(self.d, self.hmtx + g.min(self.nh - 1) as usize * 4) as f32 + self.var.as_ref().map_or(0., |v| v.width(self.d, g))) / self.upem }
     pub fn underline(&self) -> (f32, f32) { self.under }
-    pub fn is_color(&self) -> bool { self.cbdt.0 != 0 || self.colr.0 != 0 }
+    pub fn is_color(&self) -> bool { self.cbdt.0 != 0 || self.colr.0 != 0 || self.sbix != 0 }
 
     fn at(&self, g: u16) -> Option<usize> {
         if g >= self.ng || self.glyf == 0 { return None; }
@@ -572,8 +572,12 @@ impl Font {
     }
     /// PNG strike of a colour glyph: (png, bearing x, bearing y, ppem)
     pub fn color(&self, g: u16) -> Option<(&'static [u8], f32, f32, f32)> {
+        if self.cbdt.0 != 0 { if let Some(c) = self.color_cbdt(g) { return Some(c); } }
+        if self.sbix != 0 { return self.color_sbix(g, 0); }
+        None
+    }
+    fn color_cbdt(&self, g: u16) -> Option<(&'static [u8], f32, f32, f32)> {
         let (l, t) = self.cbdt;
-        if l == 0 { return None; }
         let d = self.d;
         let s = l + 8;
         let (ia, ni, ppem) = (l + u32b(d, s) as usize, u32b(d, s + 8) as usize, u8b(d, s + 45) as f32);
@@ -592,6 +596,33 @@ impl Font {
             return Some((part(d, p + hs + 4, p + hs + 4 + n), bx, by, ppem));
         }
         None
+    }
+    /// Apple's `sbix` table: PNG strikes per glyph, with the largest strike used for sharp scaling.
+    fn color_sbix(&self, g: u16, depth: u8) -> Option<(&'static [u8], f32, f32, f32)> {
+        if g >= self.ng || depth > 1 { return None; }
+        let (t, d) = (self.sbix, self.d);
+        let n = u32b(d, t + 4) as usize;
+        let mut best = (0usize, 0f32);
+        for i in 0..n {
+            let s = t + u32b(d, t + 8 + i * 4) as usize;
+            let a = u32b(d, s + 4 + g as usize * 4) as usize;
+            let b = u32b(d, s + 8 + g as usize * 4) as usize;
+            if a < b { let p = u16b(d, s) as f32; if p > best.1 { best = (s, p); } }
+        }
+        let (s, ppem) = best;
+        if ppem == 0. { return None; }
+        let a = u32b(d, s + 4 + g as usize * 4) as usize;
+        let b = u32b(d, s + 8 + g as usize * 4) as usize;
+        let p = s + a;
+        let rec = part(d, p, s + b);
+        if rec.len() < 10 { return None; }
+        let (bx, by) = (i16b(rec, 0) as f32, i16b(rec, 2) as f32);
+        match &rec[4..8] {
+            b"png " => Some((&rec[8..], bx, ppem + by, ppem)),
+            // `dupe`/`flip` point at another glyph that has the bitmap.
+            b"dupe" | b"flip" => { let other = u16b(rec, 8); if other == g { None } else { self.color_sbix(other, depth + 1) } }
+            _ => None,
+        }
     }
 }
 struct Cs { st: Vec<f32>, x: f32, y: f32, hints: usize, wid: bool, open: bool }
