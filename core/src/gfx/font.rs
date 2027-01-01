@@ -17,7 +17,7 @@ pub(super) fn u32b(d: &[u8], o: usize) -> u32 { (u16b(d, o) as u32) << 16 | u16b
 
 pub struct Font {
     pub d: &'static [u8], pub id: u32, glyf: usize, loca: usize, long: bool, hmtx: usize, nh: u16, cmap: usize, cfmt: u16, pub upem: f32, pub ng: u16,
-    pub asc: f32, pub desc: f32, pub gap: f32, pub weight: u16, pub italic: bool, pub(super) kern: usize, cff: Option<Cff>, cbdt: (usize, usize), sbix: usize, pub(super) colr: (usize, usize), pub path: String,
+    pub asc: f32, pub desc: f32, pub gap: f32, pub weight: u16, pub italic: bool, pub(super) kern: usize, cff: Option<Cff>, cbdt: (usize, usize), sbix: usize, morx: usize, pub(super) colr: (usize, usize), pub path: String,
     ascii: [u16; 128], under: (f32, f32), pub top: f32, pub bottom: f32, ttc: usize, var: Option<Var>,
     // substitutions of glyphs and their positions, and where those of a feature are, once somebody has asked
     pub(super) subst: usize, pub(super) place: usize, asked: RefCell<Vec<([u8; 4], [u8; 4], Rc<Vec<usize>>)>>,
@@ -201,7 +201,7 @@ impl Font {
         let mut f = Font {
             d, id, glyf: t(b"glyf"), loca: t(b"loca"), long: i16b(d, head + 50) != 0, hmtx: t(b"hmtx"), nh: u16b(d, hhea + 34).max(1), cmap: best.1, cfmt: best.2, upem,
             ng: u16b(d, t(b"maxp") + 4), asc: -(i16b(d, hhea + 4) as f32) / upem, desc: -(i16b(d, hhea + 6) as f32) / upem, gap: i16b(d, hhea + 8) as f32 / upem,
-            weight: if os2 != 0 { u16b(d, os2 + 4) } else { 400 }, italic: os2 != 0 && u16b(d, os2 + 62) & 1 != 0, kern: t(b"kern"), cff, cbdt: (t(b"CBLC"), t(b"CBDT")), sbix: t(b"sbix"), colr: (t(b"COLR"), t(b"CPAL")), path: path.into(), ascii: [0; 128],
+            weight: if os2 != 0 { u16b(d, os2 + 4) } else { 400 }, italic: os2 != 0 && u16b(d, os2 + 62) & 1 != 0, kern: t(b"kern"), cff, cbdt: (t(b"CBLC"), t(b"CBDT")), sbix: t(b"sbix"), morx: t(b"morx"), colr: (t(b"COLR"), t(b"CPAL")), path: path.into(), ascii: [0; 128],
             under: if post != 0 { (-(i16b(d, post + 8) as f32) / upem, i16b(d, post + 10) as f32 / upem) } else { (0.1, 0.05) },
             top: -(i16b(d, head + 42) as f32) / upem, bottom: -(i16b(d, head + 38) as f32) / upem, ttc, var: None, subst: t(b"GSUB"), place: t(b"GPOS"), asked: Default::default(), pairs: Default::default(), joins: Cell::new(None), lang: Cell::new((0, false)), plans: Default::default(),
         };
@@ -624,6 +624,143 @@ impl Font {
             _ => None,
         }
     }
+    /// AAT `morx`: non-contextual (4) and ligature (2) subtables, enough for Apple's emoji.
+    /// Returns the single resulting glyph when the sequence ligated into one.
+    fn morx_ligature(&self, glyphs: &[u16]) -> Option<u16> {
+        let (t, d) = (self.morx, self.d);
+        if t == 0 || glyphs.len() < 2 { return None; }
+        let mut g = glyphs.to_vec();
+        let mut chain = t + 8;
+        let nchains = u32b(d, t + 4) as usize;
+        for _ in 0..nchains {
+            let flags = u32b(d, chain);
+            let clen = u32b(d, chain + 4).max(16) as usize;
+            let nf = u32b(d, chain + 8) as usize;
+            let ns = u32b(d, chain + 12) as usize;
+            let mut sub = chain + 16 + nf * 12;
+            for _ in 0..ns {
+                if sub + 12 > d.len() || sub >= chain + clen { break; }
+                let len = u32b(d, sub) as usize;
+                if len < 12 { break; }
+                let cov = u32b(d, sub + 4);
+                let kind = (cov & 0xff) as u8;
+                if u32b(d, sub + 8) & flags != 0 {
+                    if kind == 4 {
+                        let base = sub + 12;
+                        for x in g.iter_mut() {
+                            if *x != 0xffff { if let Some(v) = aat_lookup(d, base, *x) { if v != 0 { *x = v; } } }
+                        }
+                    } else if kind == 2 && self.morx_apply(d, sub + 12, cov & 0x400000 != 0, &mut g) {
+                        g.retain(|&x| x != 0xffff);
+                    }
+                }
+                sub += len;
+            }
+            g.retain(|&x| x != 0xffff);
+            if g.is_empty() { return None; }
+            chain += clen;
+        }
+        if g.len() == 1 { Some(g[0]) } else { None }
+    }
+    fn morx_apply(&self, d: &'static [u8], data: usize, reverse: bool, g: &mut Vec<u16>) -> bool {
+        let ncls = u32b(d, data) as usize;
+        if ncls == 0 { return false; }
+        let (ct, sa, et) = (data + u32b(d, data + 4) as usize, data + u32b(d, data + 8) as usize, data + u32b(d, data + 12) as usize);
+        let (actions, comps, ligs) = (data + u32b(d, data + 16) as usize, data + u32b(d, data + 20) as usize, data + u32b(d, data + 24) as usize);
+        let mut stack: Vec<usize> = vec![];
+        let mut state = 0usize;
+        let mut ops = 1_000_000usize;
+        let mut idx: isize = if reverse { g.len() as isize - 1 } else { 0 };
+        let dir: isize = if reverse { -1 } else { 1 };
+        let end = g.len() as isize;
+        while if dir > 0 { idx <= end } else { idx >= -1 } {
+            let (cls, present) = if idx == end || idx == -1 { (0usize, false) } else {
+                let x = g[idx as usize];
+                if x == 0xffff { (2usize, false) } else { (aat_lookup(d, ct, x).map_or(1, |v| v as usize), true) }
+            };
+            if cls >= ncls { let _ = present; }
+            let c = cls.min(ncls - 1);
+            let row = sa + (state * ncls + c) * 2;
+            if row + 2 > d.len() { break; }
+            let ei = u16b(d, row) as usize;
+            let eo = et + ei * 6;
+            if eo + 6 > d.len() { break; }
+            let (ns, flags, action) = (u16b(d, eo) as usize, u16b(d, eo + 2), u16b(d, eo + 4));
+            if present {
+                let i = idx as usize;
+                if flags & 0x8000 != 0 { stack.push(i); }
+                if flags & 0x2000 != 0 && !stack.is_empty() {
+                    let mut ai = action as usize;
+                    let mut last = false;
+                    let mut li = 0usize;
+                    let mut popped: Vec<usize> = vec![];
+                    let mut lig_glyphs: Vec<usize> = vec![];
+                    while !last {
+                        let Some(cg) = stack.pop() else { break; };
+                        popped.push(cg);
+                        let act = u32b(d, actions + ai * 4);
+                        ai += 1;
+                        last = act & 0x8000_0000 != 0;
+                        let store = act & 0x4000_0000 != 0;
+                        let off = (((act & 0x3fff_ffff) << 2) as i32) >> 2;
+                        let ca = comps as isize + (off as isize + g[cg] as isize) * 2;
+                        if ca < 0 || ca as usize + 2 > d.len() { break; }
+                        li += u16b(d, ca as usize) as usize;
+                        if last || store {
+                            let la = ligs + li * 2;
+                            if la + 2 > d.len() { break; }
+                            let le = u16b(d, la);
+                            if popped.len() > 1 { for &p in &popped[..popped.len() - 1] { g[p] = 0xffff; } }
+                            g[cg] = le;
+                            lig_glyphs.push(cg);
+                            li = 0;
+                            popped.clear();
+                        }
+                    }
+                    stack.extend(popped.into_iter().rev());
+                    stack.extend(lig_glyphs);
+                }
+            }
+            state = ns;
+            if present && flags & 0x4000 != 0 {
+                ops -= 1;
+                if ops > 0 { continue; }
+            }
+            idx += dir;
+        }
+        true
+    }
+}
+/// Lookup a glyph in an AAT LookupTable (formats 0, 2, 4, 6, 8).
+fn aat_lookup(d: &'static [u8], o: usize, g: u16) -> Option<u16> {
+    let ver = u16b(d, o);
+    match ver {
+        0 => Some(u16b(d, o + 2 + g as usize * 2)),
+        2 | 4 | 6 => {
+            let n = u16b(d, o + 4) as usize;
+            for i in 0..n {
+                if ver == 2 {
+                    let e = o + 12 + i * 6;
+                    let (last, first, v) = (u16b(d, e), u16b(d, e + 2), u16b(d, e + 4));
+                    if g >= first && g <= last { return Some(v); }
+                } else if ver == 4 {
+                    let e = o + 12 + i * 6;
+                    let (last, first, off) = (u16b(d, e), u16b(d, e + 2), u16b(d, e + 4) as usize);
+                    if g >= first && g <= last { return Some(u16b(d, o + off + (g - first) as usize * 2)); }
+                } else {
+                    let e = o + 12 + i * 4;
+                    if u16b(d, e) == g { return Some(u16b(d, e + 2)); }
+                }
+            }
+            None
+        }
+        8 => {
+            let first = u16b(d, o + 2);
+            let count = u16b(d, o + 4);
+            if g >= first && g < first.saturating_add(count) { Some(u16b(d, o + 6 + (g - first) as usize * 2)) } else { None }
+        }
+        _ => None,
+    }
 }
 struct Cs { st: Vec<f32>, x: f32, y: f32, hints: usize, wid: bool, open: bool }
 impl Cs {
@@ -742,7 +879,7 @@ impl Shaper {
             all.push((f.glyph(d), j));
         }
         let one = |v: &[(u16, usize)]| if v.len() > 1 { f.ligature(b"DFLT", b"ccmp", &v.iter().map(|x| x.0).collect::<Vec<_>>()).map(|(q, u)| (q, v[u - 1].1 - i)) } else { None };
-        one(&gs).or_else(|| one(&all))
+        one(&gs).or_else(|| one(&all)).or_else(|| if gs.len() > 1 { f.morx_ligature(&gs.iter().map(|x| x.0).collect::<Vec<_>>()).map(|q| (q, gs.last().unwrap().1 - i)) } else { None })
     }
     /// Lay out a part of a UTF-16 text; what is around it matters where letters join. `adv`, if given, gets one advance per unit.
     pub fn shape(&mut self, all: &[u16], part: std::ops::Range<usize>, p: &super::paint::Paint, face: &Face, mut adv: Option<&mut Vec<f32>>, way: Way) -> Run {
