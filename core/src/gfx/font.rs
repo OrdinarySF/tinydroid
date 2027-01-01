@@ -660,7 +660,7 @@ impl Font {
                 if u32b(subs, 8) & flags != 0 {
                     match cov & 0xff {
                         4 => for x in &mut g {
-                            if *x != 0xffff { if let Some(v) = aat_lookup(data, *x) { if v != 0 { *x = v; } } }
+                            if *x != 0xffff { if let Some(v) = aat_lookup(data, *x) { *x = v; } }
                         },
                         2 => {
                             Self::morx_apply(data, cov & 0x4000_0000 != 0, &mut g, &mut ops)?;
@@ -882,9 +882,19 @@ impl Shaper {
         }
         let one = |v: &[(u16, usize)]| if v.len() > 1 { f.ligature(b"DFLT", b"ccmp", &v.iter().map(|x| x.0).collect::<Vec<_>>()).map(|(q, u)| (q, v[u - 1].1 - i)) } else { None };
         if let Some(x) = one(&gs).or_else(|| one(&all)) { return Some(x); }
-        if f.morx.is_empty() || gs.len() < 2 { return None; }
-        let glyphs: Vec<_> = gs.iter().map(|x| x.0).collect();
-        (2..=gs.len()).rev().find_map(|k| f.morx_ligature(&glyphs[..k]).map(|q| (q, gs[k - 1].1 - i)))
+        if f.morx.is_empty() || all.len() < 2 { return None; }
+        let mut best = None;
+        for v in [&gs, &all] {
+            // Allow a selector per character without trying unbounded prefixes of repeated selectors.
+            let glyphs: Vec<_> = v.iter().take(24).map(|x| x.0).collect();
+            for k in (2..=glyphs.len()).rev() {
+                let used = v[k - 1].1 - i;
+                if matches!(best, Some((_, n)) if n >= used) { break; }
+                if let Some(q) = f.morx_ligature(&glyphs[..k]) { best = Some((q, used)); break; }
+            }
+            if gs.len() == all.len() { break; }
+        }
+        best
     }
     /// Lay out a part of a UTF-16 text; what is around it matters where letters join. `adv`, if given, gets one advance per unit.
     pub fn shape(&mut self, all: &[u16], part: std::ops::Range<usize>, p: &super::paint::Paint, face: &Face, mut adv: Option<&mut Vec<f32>>, way: Way) -> Run {
@@ -1134,6 +1144,17 @@ mod tests {
         }
     }
     #[test]
+    fn apple_colour_emoji_substitutions() {
+        let mut f = Font::open(include_bytes!("icons.ttf"), 0, "icons", 1).unwrap();
+        // A single type 4 subtable maps glyph 1 to .notdef and deletes glyph 2.
+        let words: &[u16] = &[2, 0, 0, 1, 0, 1, 0, 38, 0, 0, 0, 1, 0, 22, 0, 4, 0, 1, 8, 1, 2, 0, 0xffff];
+        f.morx = Box::leak(words.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>().into_boxed_slice());
+        assert_eq!(f.morx_ligature(&[1, 2]), Some(0));
+        assert_eq!(f.morx_ligature(&[3, 2]), Some(3));
+        let t: Vec<u16> = "a1\u{fe0f}".encode_utf16().collect();
+        assert_eq!(Shaper::picture(&f, &t, 1, 1, 2), Some((f.glyph(0xfe0f), 2)));
+    }
+    #[test]
     fn apple_colour_emoji_stores() {
         // Two components contribute 1 and 2. Store selects glyph 7 and Last replaces both with 9.
         let words: &[u16] = &[
@@ -1184,6 +1205,10 @@ mod tests {
             let g = f.morx_ligature(&gs).unwrap_or_else(|| panic!("no ligature for {s}"));
             assert!(f.color(g).is_some(), "{s}");
         }
+        let keycap: Vec<u16> = "a1️⃣👍".encode_utf16().collect();
+        let digit = f.glyph(b'1' as u32);
+        let key = f.morx_ligature(&[digit, f.glyph(0xfe0f), f.glyph(0x20e3)]).unwrap();
+        assert_eq!(Shaper::picture(&f, &keycap, 1, 1, digit), Some((key, 3)));
         let pair = f.morx_ligature(&[f.glyph(0x1f44d), f.glyph(0x1f3fd)]).unwrap();
         let prefix: Vec<u16> = "a👍🏽🏽".encode_utf16().collect();
         assert_eq!(Shaper::picture(&f, &prefix, 1, 2, f.glyph(0x1f44d)), Some((pair, 4)));
