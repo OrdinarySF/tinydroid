@@ -698,8 +698,8 @@ impl Font {
             let entry = et.get(eo..eo + 6)?;
             state = u16b(entry, 0) as usize;
             let flags = u16b(entry, 2);
-            if let Some(i) = current.filter(|&i| g[i] != 0xffff) {
-                if flags & 0x8000 != 0 && stack.last() != Some(&i) { stack.push(i); }
+            if let Some(i) = current {
+                if flags & 0x8000 != 0 && g[i] != 0xffff && stack.last() != Some(&i) { stack.push(i); }
                 if flags & 0x2000 != 0 && !stack.is_empty() {
                     let mut ao = u16b(entry, 4) as usize * 4;
                     let mut li = 0usize;
@@ -1210,6 +1210,27 @@ mod tests {
         ];
         f.morx = Box::leak(words.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>().into_boxed_slice());
         assert_eq!(f.morx_ligature(&[1, 4, 2]), Some(3));
+    }
+    #[test]
+    fn apple_colour_emoji_deleted_glyph_action() {
+        let mut f = Font::open(include_bytes!("icons.ttf"), 0, "icons", 1).unwrap();
+        // Type 4 deletes glyph 4. Its marker triggers the join of glyphs 1 and 2
+        // without contributing a component of its own.
+        let words: &[u16] = &[
+            2, 0, 0, 1, 0, 1, 0, 164, 0, 0, 0, 2,
+            0, 20, 0, 4, 0, 1, 8, 4, 1, 0xffff,
+            0, 128, 0, 2, 0, 1,
+            0, 6, 0, 28, 0, 38, 0, 74, 0, 100, 0, 108, 0, 114,
+            8, 1, 2, 4, 5,
+            0, 0, 0, 0, 1, 0,
+            0, 0, 0, 0, 0, 2,
+            0, 0, 3, 0, 0, 0,
+            0, 0, 0, 1, 0x8000, 0, 2, 0x8000, 0, 0, 0x2000, 0, 0,
+            0, 0, 0x8000, 0,
+            0, 0, 0, 3,
+        ];
+        f.morx = Box::leak(words.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>().into_boxed_slice());
+        assert_eq!(f.morx_ligature(&[1, 2, 4]), Some(3));
     }
     #[test]
     fn apple_colour_emoji_stores() {
