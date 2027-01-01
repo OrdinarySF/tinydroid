@@ -657,23 +657,21 @@ impl Font {
                 let len = u32b(subs, 0) as usize;
                 let data = subs.get(12..len)?;
                 let cov = u32b(subs, 4);
-                if u32b(subs, 8) & flags != 0 {
+                let horizontal = cov & 0x8000_0000 == 0 || cov & 0x2000_0000 != 0;
+                if u32b(subs, 8) & flags != 0 && horizontal {
                     match cov & 0xff {
                         4 => for x in &mut g {
                             if *x != 0xffff { if let Some(v) = aat_lookup(data, *x) { *x = v; } }
                         },
-                        2 => {
-                            Self::morx_apply(data, cov & 0x4000_0000 != 0, &mut g, &mut ops)?;
-                            g.retain(|&x| x != 0xffff);
-                        }
+                        2 => Self::morx_apply(data, cov & 0x4000_0000 != 0, &mut g, &mut ops)?,
                         _ => {}
                     }
                 }
                 subs = &subs[len..];
             }
-            g.retain(|&x| x != 0xffff);
-            if g.is_empty() { return None; }
         }
+        // Later subtables, even in another chain, see deleted glyphs as class 2.
+        g.retain(|&x| x != 0xffff);
         if g.len() == 1 { Some(g[0]) } else { None }
     }
     fn morx_apply(d: &[u8], reverse: bool, g: &mut [u16], ops: &mut usize) -> Option<()> {
@@ -1153,6 +1151,44 @@ mod tests {
         assert_eq!(f.morx_ligature(&[3, 2]), Some(3));
         let t: Vec<u16> = "a1\u{fe0f}".encode_utf16().collect();
         assert_eq!(Shaper::picture(&f, &t, 1, 1, 2), Some((f.glyph(0xfe0f), 2)));
+    }
+    #[test]
+    fn apple_colour_emoji_ligature_subtables() {
+        let mut f = Font::open(include_bytes!("icons.ttf"), 0, "icons", 1).unwrap();
+        // Each subtable joins two consecutive glyph IDs. Class 2 resets the pending match.
+        let sub = |first: u16, coverage: u16| [
+            0, 108, coverage, 2, 0, 1,
+            0, 5, 0, 28, 0, 38, 0, 58, 0, 76, 0, 84, 0, 94,
+            8, first, 2, 3, 4,
+            0, 0, 0, 1, 0,
+            0, 0, 0, 1, 2,
+            0, 0, 0, 1, 0x8000, 0, 0, 0xa000, 0,
+            0, 0, 0x8000, 0,
+            0, 0, 0, 0, 0, first + 2,
+        ];
+        let chain = [0, 1, 0, 124, 0, 0, 0, 1];
+        let table = |words: Vec<u16>| -> &'static [u8] {
+            Box::leak(words.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<_>>().into_boxed_slice())
+        };
+        for separate in [false, true] {
+            let mut words = vec![2, 0, 0, if separate { 2 } else { 1 }];
+            words.extend(if separate { chain } else { [0, 1, 0, 232, 0, 0, 0, 2] });
+            words.extend(sub(1, 0));
+            if separate { words.extend(chain); }
+            words.extend(sub(3, 0));
+            f.morx = table(words);
+            assert_eq!(f.morx_ligature(&[1, 2]), Some(3));
+            assert_eq!(f.morx_ligature(&[3, 4]), Some(5));
+            // The first match leaves [3, deleted, 4], so 3 and 4 stay separate.
+            assert_eq!(f.morx_ligature(&[1, 2, 4]), None);
+        }
+        for (coverage, expected) in [(0x8000, None), (0xa000, Some(3))] {
+            let mut words = vec![2, 0, 0, 1];
+            words.extend(chain);
+            words.extend(sub(1, coverage));
+            f.morx = table(words);
+            assert_eq!(f.morx_ligature(&[1, 2]), expected);
+        }
     }
     #[test]
     fn apple_colour_emoji_stores() {
