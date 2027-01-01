@@ -622,6 +622,24 @@ SMS
 Call logs
 Log panggilan
 
+Microphone
+Mikrofon
+
+Allow {0} to record audio?
+Izinkan {0} merekam audio?
+
+Allow microphone for this app
+Izinkan aplikasi ini menggunakan mikrofon
+
+Microphone ready. Turn off
+Mikrofon siap. Matikan
+
+Stop sharing microphone
+Berhenti membagikan mikrofon
+
+Microphone unavailable. Try again
+Mikrofon tidak tersedia. Coba lagi
+
 Allow {0} to access your contacts?
 Izinkan {0} mengakses kontak?
 

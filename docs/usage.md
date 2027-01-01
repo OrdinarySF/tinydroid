@@ -54,6 +54,10 @@ On a computer without a display, with 0.11.5 and older versions, or if you prefe
 
 Files that you drop on the page go to the Download folder of the device, APKs are installed. What you copy into `storage/data/app` is installed as well. `storage` is made next to the program, or at the top of the source tree if the program was started from `target`.
 
+An app that records sound with `AudioRecord` can use the microphone of the browser. Open the page on `localhost` in a browser with AudioWorklet. Allow the app to record in Android. When it first tries to record, click **Allow microphone for this app** below the screen and give the browser permission. If you have to hold a button to speak, hold it again.
+
+The browser releases the microphone between recordings. Click **Stop sharing microphone** while recording or **Microphone ready. Turn off** between recordings to turn it off for the app. Changing apps or losing the connection turns it off as well. Until the page sends sound, recordings contain silence.
+
 With `--serve`, apps have no network unless you say `--net`.
 
 ## Browser
@@ -258,7 +262,7 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 - Keyboards and wallpapers that apps bring along are not used.
 - Programs in a terminal app: Ctrl-Z does nothing, and what is left running in the background ends with the app.
 - Native code only for arm64-v8a.
-- No camera, microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.
+- No camera, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen. Only the page of `--serve` has a microphone.
 - Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. Of a WebM or MKV file with such a video, the built-in player plays only the sound.
 - Sound: AAC, MP3, Ogg Vorbis, Opus, FLAC and WAV. HE-AAC plays without its high frequencies. xHE-AAC needs Windows 11 22H2 or later; elsewhere it is silent, and a video with it plays.
 - Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games.

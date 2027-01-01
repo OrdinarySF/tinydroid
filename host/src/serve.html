@@ -7,9 +7,9 @@ canvas:focus-visible{outline:3px solid #7fb0ff;outline-offset:3px}button:focus-v
 canvas.lie{height:auto;width:min(calc(100vw - 48px),calc((100dvh - 150px) * var(--a)),1280px)}canvas:fullscreen{width:100vw;height:100vh;border-radius:0;background:#000}
 #k{display:flex;padding-top:6px}#k button{width:64px;height:40px;padding:0;border:0;border-radius:20px;background:none;cursor:pointer}#g{margin-left:auto}#k svg{display:block;width:24px;height:24px;margin:auto;fill:none;stroke:#dbe7ff;stroke-width:1.9;stroke-linejoin:round}#k .dots{stroke-width:4;stroke-linecap:round}#k button:hover,#k button:active{background:#182443}#s{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 12px;max-width:96vw;text-align:center}@media (max-width:560px){body{gap:8px}#p{padding:8px 8px 4px;border-radius:28px}canvas{height:min(calc(100dvh - 138px),calc((100vw - 32px) / var(--a,.5625)),960px);max-width:calc(100vw - 32px);border-radius:20px}canvas.lie{width:min(calc(100vw - 32px),calc((100dvh - 138px) * var(--a)))}#s{font-size:14px}}@media (max-height:500px){body{gap:6px}#p{padding:6px}canvas{height:calc(100dvh - 118px)}}
 /* whoever has a keyboard does not need the button that brings one */
-#kb{display:none;padding:8px 14px;border:1px solid #3a5aa8;border-radius:8px;background:#12337d;color:#fff;font:inherit}@media (pointer:coarse){#kb{display:block}}#t{position:fixed;width:240px;padding:0;border:0;font-size:16px;opacity:0;pointer-events:none}#s{color:#cfe0fb}</style></head><body>
+#kb{display:none;padding:8px 14px;border:1px solid #3a5aa8;border-radius:8px;background:#12337d;color:#fff;font:inherit}@media (pointer:coarse){#kb{display:block}}#t{position:fixed;width:240px;padding:0;border:0;font-size:16px;opacity:0;pointer-events:none}#s{color:#cfe0fb}#mic{font:inherit;background:#12337d;color:#fff;border:1px solid #7794da;border-radius:8px;padding:4px 10px;cursor:pointer}#mic[aria-pressed=true]{background:#97273e;border-color:#ffadc0}</style></head><body>
 <div id="p"><canvas id="c" tabindex="0"></canvas><input id="t" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="[[Keyboard]]"><div id="k"><button type="button" data-k="4" aria-label="[[Back]]" title="[[Back]]"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 4 6 12l11 8z"/></svg></button><button type="button" data-k="3" aria-label="[[Home]]" title="[[Home]]"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/></svg></button><button type="button" id="g" aria-label="[[Quick settings]]" title="[[Quick settings]]"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="dots" d="M12 5.5v.01M12 12v.01M12 18.5v.01"/></svg></button></div></div>
-<div id="s"><span id="m">[[Connecting]]</span><button type="button" id="kb">[[Keyboard]]</button></div>
+<div id="s"><span id="m">[[Connecting]]</span><button type="button" id="mic" hidden></button><button type="button" id="kb">[[Keyboard]]</button></div>
 <script>
 const $ = i => document.getElementById(i), c = $('c'), g = c.getContext('2d', { alpha: false });
 let ws, img, px, down = false, last = '', typing = false, half = false;
@@ -23,12 +23,96 @@ const hear = d => {   // 48 kHz, left and right in turn; pieces follow each othe
   if (heard < t + .01) heard = t + .06; else if (heard > t + .4) return;
   const s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(heard); heard += n / 48000;
 };
+// The page offers a microphone, but only a person can switch it on, and only
+// for as long as an app asks. The audio thread sends ten milliseconds at a time.
+const canRecord = window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.AudioContext && window.AudioWorkletNode;
+const button = $('mic');
+let request = 0, run = 0, enabled = false, failed = false, capture, worklet;
+function showMic() {
+  button.hidden = !run;
+  button.setAttribute('aria-pressed', String(enabled));
+  button.textContent = capture ? '[[Stop sharing microphone]]' : enabled ? '[[Microphone ready. Turn off]]' : failed ? '[[Microphone unavailable. Try again]]' : '[[Allow microphone for this app]]';
+}
+function releaseMic() {
+  const old = capture; capture = null;
+  if (!old) return;
+  old.source?.disconnect();
+  if (old.node) { old.node.port.onmessage = null; old.node.port.postMessage(0); old.node.disconnect(); }
+  old.stream?.getTracks().forEach(t => t.stop());
+}
+function mute(error) {
+  enabled = false; failed = error;
+  releaseMic(); showMic();
+  if (request) say('mute');
+}
+function microphone(id, group) {
+  // A person can allow several voice messages in the same app. Each one
+  // releases the microphone. A different app or page needs a new click.
+  if (!id || group !== run) releaseMic();
+  if (!group) enabled = failed = false;
+  run = group; request = id;
+  if (capture) capture.node?.port.postMessage(id);
+  else if (enabled && id) share();
+  showMic();
+}
+async function loadMicrophone() {
+  const code = `registerProcessor('microphone', class extends AudioWorkletProcessor {
+    constructor(options) {
+      super(); this.id = options.processorOptions.id; this.at = 0;
+      this.port.onmessage = e => { this.id = e.data; this.at = 0; };
+    }
+    process([input]) {
+      if (!this.id) return false;
+      if (input[0]) for (const sample of input[0]) {
+        if (!this.at) {
+          this.data = new DataView(new ArrayBuffer(5 + 2 * 480));
+          this.data.setUint8(0, 1); this.data.setUint32(1, this.id, true);
+        }
+        this.data.setInt16(5 + 2 * this.at, Math.max(-32768, Math.min(32767, Math.round(sample * 32768))), true);
+        if (++this.at === 480) {
+          const b = this.data.buffer;
+          this.port.postMessage(b, [b]); this.at = 0;
+        }
+      }
+      return true;
+    }
+  });`;
+  const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+  try { await ac.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+}
+button.onclick = () => {
+  if (enabled) return mute(false);
+  enabled = true; failed = false;
+  try { listen(); } catch { return mute(true); }
+  if (request) share();
+  showMic();
+};
+async function share() {
+  const current = capture = {};
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (current !== capture) { stream.getTracks().forEach(t => t.stop()); return; }
+    current.stream = stream;
+    if (ac.sampleRate !== 48000 || !stream.getAudioTracks().some(t => t.readyState === 'live')) return mute(true);
+    const ended = () => { if (current === capture) mute(true); };
+    stream.getAudioTracks().forEach(t => t.onended = ended);
+    if (!worklet) worklet = loadMicrophone().catch(e => { worklet = null; throw e; });
+    await worklet;
+    if (current !== capture) return;
+    const node = current.node = new AudioWorkletNode(ac, 'microphone', { channelCount: 1, channelCountMode: 'explicit', processorOptions: { id: request } });
+    node.onprocessorerror = ended;
+    node.port.onmessage = e => { if (capture === current && ws.bufferedAmount < 32768) say(e.data); };
+    current.source = ac.createMediaStreamSource(stream);
+    current.source.connect(node); node.connect(ac.destination); // its output is silent
+  } catch { if (current === capture) mute(true); }
+}
+window.addEventListener('pagehide', () => mute(false));
 function open() {
-  ws = new WebSocket('ws://' + location.host + '/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = () => { if (ac) say('sound'); resetPad(); resumePad(); };
-  ws.onclose = () => { resetPad(); $('m').textContent = `[[Disconnected, trying again]]`; setTimeout(open, 400); };
+  ws = new WebSocket('ws://' + location.host + '/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = () => { if (canRecord) say('microphone'); if (ac) say('sound'); resetPad(); resumePad(); };
+  ws.onclose = () => { microphone(0, 0); resetPad(); $('m').textContent = `[[Disconnected, trying again]]`; setTimeout(open, 400); };
   ws.addEventListener('message', e => { if (typeof e.data === 'string' && e.data.startsWith('url http') && confirm(`[[An app wants to open this page in the browser:]]\n\n` + e.data.slice(4, 304))) window.open(e.data.slice(4), '_blank', 'noopener'); });
   ws.onmessage = e => {
-    if (typeof e.data === 'string') { const [k, ...r] = e.data.split(' '), v = r.join(' '); if (k === 'mem') $('m').textContent = v; else if (k === 'window' && v === 'full') full(); else if (k === 'language') location.reload(); else if (k === 'more') more && more(); else if (k === 'typing') { typing = v === '1'; half = false; $('t').value = last = ''; $('t').blur(); (typing ? $('t') : c).focus(); } else if (k === 'caret') place(v.split(' ').map(Number)); else if (k === 'keyboard' && v === '1') { $('t').value = last = ''; $('t').focus(); } else if (k === 'keyboard' && !typing) c.focus(); return; }
+    if (typeof e.data === 'string') { const [k, ...r] = e.data.split(' '), v = r.join(' '); if (k === 'mic') microphone(+r[0], +r[1]); else if (k === 'mem') $('m').textContent = v; else if (k === 'window' && v === 'full') full(); else if (k === 'language') location.reload(); else if (k === 'more') more && more(); else if (k === 'typing') { typing = v === '1'; half = false; $('t').value = last = ''; $('t').blur(); (typing ? $('t') : c).focus(); } else if (k === 'caret') place(v.split(' ').map(Number)); else if (k === 'keyboard' && v === '1') { $('t').value = last = ''; $('t').focus(); } else if (k === 'keyboard' && !typing) c.focus(); return; }
     // u16 screen w, h, then x, y, w, h of the changed part; rows of runs (count, colour)
     if (!new Uint16Array(e.data, 0, 1)[0]) return hear(new Int16Array(e.data, 4));
     const h = new Uint16Array(e.data, 0, 6), d = new Uint32Array(e.data, 12), [W, H, x, y, w, n] = h;
@@ -44,7 +128,7 @@ let more;
 const put = async f => {
   $('m').textContent = `[[Copying {0}]]`.replace('{0}', () => f.name);
   say(`file ${f.size} ${f.name}`);
-  for (let o = 0; o < f.size; o += 32768) { const b = await f.slice(o, o + 32768).arrayBuffer(); await new Promise(r => { more = r; say(b); }); }
+  for (let o = 0; o < f.size; o += 32768) { const b = await f.slice(o, o + 32768).arrayBuffer(); await new Promise(r => { more = r; say(canRecord ? new Blob([new Uint8Array(1), b]) : b); }); }
   say('done');
 };
 document.ondragover = e => e.preventDefault();
