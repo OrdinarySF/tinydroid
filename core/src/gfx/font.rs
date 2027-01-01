@@ -601,10 +601,12 @@ impl Font {
     fn color_sbix(&self, g: u16, depth: u8) -> Option<(&'static [u8], f32, f32, f32)> {
         if g >= self.ng || depth > 1 { return None; }
         let (t, d) = (self.sbix, self.d);
-        let n = u32b(d, t + 4) as usize;
+        if t + 8 > d.len() { return None; }
+        let n = (u32b(d, t + 4) as usize).min(d.len().saturating_sub(t + 8) / 4);
         let mut best = (0usize, 0f32);
         for i in 0..n {
-            let s = t + u32b(d, t + 8 + i * 4) as usize;
+            let Some(s) = t.checked_add(u32b(d, t + 8 + i * 4) as usize) else { continue; };
+            if s + 4 > d.len() { continue; }
             let a = u32b(d, s + 4 + g as usize * 4) as usize;
             let b = u32b(d, s + 8 + g as usize * 4) as usize;
             if a < b { let p = u16b(d, s) as f32; if p > best.1 { best = (s, p); } }
@@ -635,15 +637,18 @@ impl Font {
         if t == 0 || glyphs.len() < 2 { return None; }
         let mut g = glyphs.to_vec();
         let mut chain = t + 8;
-        let nchains = u32b(d, t + 4) as usize;
+        if chain + 16 > d.len() { return None; }
+        let nchains = (u32b(d, t + 4) as usize).min(d.len().saturating_sub(chain) / 16);
         for _ in 0..nchains {
+            if chain + 16 > d.len() { break; }
             let flags = u32b(d, chain);
             let clen = u32b(d, chain + 4).max(16) as usize;
             let nf = u32b(d, chain + 8) as usize;
             let ns = u32b(d, chain + 12) as usize;
-            let mut sub = chain + 16 + nf * 12;
+            let mut sub = chain.saturating_add(16).saturating_add(nf.saturating_mul(12));
+            let ns = ns.min(d.len().saturating_sub(sub) / 12);
             for _ in 0..ns {
-                if sub + 12 > d.len() || sub >= chain + clen { break; }
+                if sub + 12 > d.len() || sub >= chain.saturating_add(clen) { break; }
                 let len = u32b(d, sub) as usize;
                 if len < 12 { break; }
                 let cov = u32b(d, sub + 4);
@@ -658,11 +663,11 @@ impl Font {
                         g.retain(|&x| x != 0xffff);
                     }
                 }
-                sub += len;
+                sub = sub.saturating_add(len);
             }
             g.retain(|&x| x != 0xffff);
             if g.is_empty() { return None; }
-            chain += clen;
+            chain = chain.saturating_add(clen);
         }
         if g.len() == 1 { Some(g[0]) } else { None }
     }
@@ -726,6 +731,7 @@ impl Font {
             }
             state = ns;
             if present && flags & 0x4000 != 0 {
+                if ops == 0 { break; }
                 ops -= 1;
                 if ops > 0 { continue; }
             }
@@ -740,7 +746,8 @@ fn aat_lookup(d: &'static [u8], o: usize, g: u16) -> Option<u16> {
     match ver {
         0 => Some(u16b(d, o + 2 + g as usize * 2)),
         2 | 4 | 6 => {
-            let n = u16b(d, o + 4) as usize;
+            let size = if ver == 6 { 4 } else { 6 };
+            let n = (u16b(d, o + 4) as usize).min(d.len().saturating_sub(o + 12) / size);
             for i in 0..n {
                 if ver == 2 {
                     let e = o + 12 + i * 6;
