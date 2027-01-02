@@ -51,8 +51,8 @@ public final class Setup extends Activity {
         // what the host says about its window: "" if it has none of its own, "net" if apps may use the network there
         String window = android.os.SystemProperties.get("tinydroid.window", "");
         section(l, tr("Window"));
-        row(l, tr("Full screen"), tr("The picture fills the whole monitor.") + (window.isEmpty() ? "" : " " + tr("Key: {0}", "F11")), false, null, () -> Sys.host("window full"));
-        row(l, tr("Rotate screen"), tr("Turns the device on its side and back, if the app allows it.") + (window.isEmpty() ? "" : " " + tr("Key: {0}", "Ctrl+R")), false, null, () -> Wm.user(""));
+        row(l, tr("Full screen"), tr("The picture fills the whole monitor.") + (window.isEmpty() ? "" : " " + tr("Key: {0}", Prefs.key("F11", "Control+Command+F"))), false, null, () -> Sys.host("window full"));
+        row(l, tr("Rotate screen"), tr("Turns the device on its side and back, if the app allows it.") + (window.isEmpty() ? "" : " " + tr("Key: {0}", Prefs.key("Ctrl+R", "Command+R"))), false, null, () -> Wm.user(""));
         if (window.equals("net")) {
             section(l, tr("Network"));
             row(l, tr("Apps may use the network"), tr("Turn this off and no app reaches the internet. Applies from the next app you open."), false, Prefs::net, () -> Prefs.net(!Prefs.net()));

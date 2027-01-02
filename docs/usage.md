@@ -44,7 +44,7 @@ Versions after 0.11.5 have a window: run `./tinydroid`, and it opens with the ho
 
 The window speaks X11 by itself and needs no toolkit. On a desktop with Wayland it runs through Xwayland, which nearly all of them have. Sound goes through ALSA, which PipeWire and PulseAudio answer as well. The choice of a file and the question before an app opens your browser need `zenity` or `kdialog`. Input methods for Chinese, Japanese and Korean do not work in it yet; they do in the page.
 
-On macOS there is no window. There, on a computer without a display, with 0.11.5 and older versions, or if you prefer it, the screen is a page that only this computer can open:
+On macOS the same window opens when `TinyDroidWindow` sits beside the program (see [building.md](building.md#on-macos)). On a computer without a display, with 0.11.5 and older versions, or if you prefer it, the screen is a page that only this computer can open:
 
     ./tinydroid --serve 8080                          # the screen is at http://localhost:8080
     ./tinydroid --serve 8080 --net                    # apps may use the network
@@ -165,7 +165,7 @@ The device turns when an app asks for it. Rotation and full screen are remembere
 | Arrows, Enter | on the home screen: go to an app and open it; hold Enter for its menu |
 | Wheel | scroll |
 
-The keyboard types into the text field that has the focus. If there is none, apps get the keys themselves, which games use (arrows, WASD, Space, Enter).
+The keyboard types into the text field that has the focus. If there is none, apps get the keys themselves, which games use (arrows, WASD, Space, Enter). On a Mac, the menu has Back (Command-[), Home (Command-1), Open APK (Command-O), Quick settings (Command-comma), Rotate screen (Command-R), Full screen (Control-Command-F) and Paste (Command-V).
 
 **Gamepad.** On Windows, use an XInput controller in the native window, for example an Xbox controller. In a browser, click the screen and press and release a button on a standard controller. Open the game, let go of the controls and press Ctrl+Shift+F9. Press a button instead of a key. A○ is the bottom face button. For a stick, move the left stick or press the directional pad, let go, click "Stick" and choose its center. The stick acts as four directions, including pairs for diagonals. One controller works at a time. The app gets the touches or keys you chose. After leaving the window or connecting a controller, release all buttons and triggers and center the stick before playing again. On Windows it can take a few seconds to find a new controller.
 

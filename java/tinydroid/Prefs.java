@@ -78,12 +78,14 @@ public final class Prefs {
     static boolean stays(String pkg) { return get("background." + pkg, "0").equals("1"); }
     static void stays(boolean on) { put(own("background"), on ? "1" : null); }
     static void held(int r) { put(own("rotate"), r == 0 ? null : "" + r); }
+    /** What is so in most windows, or in that of a Mac: it has other keys, and its buttons are always there. */
+    static String key(String most, String mac) { return android.os.SystemProperties.get("tinydroid.mac", "").isEmpty() ? most : mac; }
     /** From the window. The first time it says how one gets out again. */
     static void full(String v) {
         boolean on = !v.equals("0");
         put(own("full"), on ? "1" : null);
         if (v.equals("1 gpu")) card("1");
-        if (on && !get("told-full", "0").equals("1")) { put("told-full", "1"); Sys.host("toast 6000 " + tr("Full screen. F11 brings the window back, Esc is still the back button. The other buttons appear when the mouse touches the bottom edge.")); }
+        if (on && !get("told-full", "0").equals("1")) { put("told-full", "1"); Sys.host("toast 6000 " + tr("Full screen. {0} brings the window back, Esc is still the back button.", key("F11", "Control+Command+F")) + key(" " + tr("The other buttons appear when the mouse touches the bottom edge."), "")); }
     }
 
     /**

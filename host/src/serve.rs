@@ -41,9 +41,9 @@ pub trait Front {
     /// Lines of the part `all` of the picture; `more`: another part follows
     fn show(&mut self, all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool);
     #[cfg(browser_video)]
-    fn kept(&mut self, w: i32, h: i32) -> Option<tinydroid_core::vm::Sheets>;
+    fn kept(&mut self, _w: i32, _h: i32) -> Option<tinydroid_core::vm::Sheets> { None }
     #[cfg(browser_video)]
-    fn there(&mut self);
+    fn there(&mut self) {}
     /// This lies above it, in pixels of the monitor. False: there is no way to show that
     fn over(&mut self, _p: Option<&Pane>) -> bool { false }
     fn title(&mut self, _t: &str) {}
@@ -62,7 +62,7 @@ struct Gift { f: std::fs::File, part: String, dir: String, name: String, left: u
 /// `long`: what has come of a message that is in pieces
 struct Client {
     #[cfg(browser_video)] video: Option<Box<crate::os::encode::Video>>,
-    #[cfg(target_os = "macos")] frame: Option<crate::os::frame::Frame>, literal: bool, long: (u8, Vec<u8>), gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool, held: Vec<i32> }
+    literal: bool, long: (u8, Vec<u8>), gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool, held: Vec<i32> }
 /// So long can a message from the page be. Files come in pieces of 32 KiB, so this is for texts.
 const MOST: usize = 16 << 20;
 /// A line as runs of equal pixels and of others
@@ -104,7 +104,7 @@ impl Client {
     }
     fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client {
         #[cfg(browser_video)] video: None,
-        #[cfg(target_os = "macos")] frame: None, literal: std::env::var_os("TINYDROID_LITERAL_ROWS").is_some(), long: (0, vec![]), gift: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true, held: vec![] } }
+        literal: std::env::var_os("TINYDROID_LITERAL_ROWS").is_some(), long: (0, vec![]), gift: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true, held: vec![] } }
     fn send(&mut self, op: u8, d: &[u8]) { self.piece(op, d, true) }
     /// A message can come in pieces: the first one says what it is, the others are 0.
     fn piece(&mut self, op: u8, d: &[u8], last: bool) {
@@ -135,15 +135,13 @@ impl Client {
             let protocol = "";
             #[cfg(browser_video)]
             let protocol = match get("Sec-WebSocket-Protocol").as_str() {
-                p @ ("td-h264" | "td-h265") if get("X-TinyDroid-Frame") != "1" => {
+                p @ ("td-h264" | "td-h265") => {
                     self.video = Some(Box::new(crate::os::encode::Video::new(p == "td-h265")));
                     if p == "td-h265" { "Sec-WebSocket-Protocol: td-h265\r\n" } else { "Sec-WebSocket-Protocol: td-h264\r\n" }
                 }
                 _ => protocol,
             };
             self.out.extend(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {k}\r\n{protocol}\r\n").bytes());
-            #[cfg(target_os = "macos")]
-            if get("X-TinyDroid-Frame") == "1" { self.frame = crate::os::frame::Frame::open(); }
             self.up = true;
         } else {
             let (st, b) = if local && q.starts_with("GET / ") { ("200 OK", lang::page(include_str!("serve.html")).replace("/* gamepad */", include_str!("../../web/www/gamepad.js"))) } else { ("404 Not Found", String::new()) };
@@ -201,7 +199,7 @@ impl Gift {
     }
 }
 /// Copy a file of this computer into the device: its name there, and whether it is an app
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn take(data: &str, path: &str) -> Option<(String, bool)> {
     let mut f = std::fs::File::open(path).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
     let mut g = Gift::new(data, 0, std::path::Path::new(path).file_name()?.to_str()?)?;
@@ -210,7 +208,7 @@ pub fn take(data: &str, path: &str) -> Option<(String, bool)> {
 }
 impl Serve {
     pub fn new(port: u16) -> Result<Serve, String> { let l = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| format!("port {port}: {e}"))?; let _ = l.set_nonblocking(true); crate::net::listens(&l); Ok(Serve { l, c: None, guests: vec![], data: String::new(), open: None, size: (0, 0), pane: vec![] }) }
-    pub fn resume(s: &str) -> Option<Serve> { let v: Vec<&str> = s.split(',').collect(); unsafe { let l: TcpListener = back(v.first()?)?; let _ = l.set_nonblocking(true); crate::net::listens(&l); crate::os::sock::alone(raw(&l)); Some(Serve { guests: vec![], data: String::new(), open: None, size: (0, 0), pane: vec![], l, c: v.get(1).and_then(|f| back(f)).map(|f| { crate::os::sock::alone(raw(&f)); let mut c = Client::new(f, true); c.sound = v.get(2) == Some(&"1"); #[cfg(target_os = "macos")] if v.get(3) == Some(&"shm") { c.frame = crate::os::frame::Frame::open(); } c }) }) } }
+    pub fn resume(s: &str) -> Option<Serve> { let v: Vec<&str> = s.split(',').collect(); unsafe { let l: TcpListener = back(v.first()?)?; let _ = l.set_nonblocking(true); crate::net::listens(&l); crate::os::sock::alone(raw(&l)); Some(Serve { guests: vec![], data: String::new(), open: None, size: (0, 0), pane: vec![], l, c: v.get(1).and_then(|f| back(f)).map(|f| { crate::os::sock::alone(raw(&f)); let mut c = Client::new(f, true); c.sound = v.get(2) == Some(&"1"); c }) }) } }
     /// Answers whoever comes, and waits for nobody: browsers open connections ahead and say nothing on them. Back comes a page that wants the screen.
     fn meet(&mut self) -> Option<Client> {
         while crate::os::sock::knock(raw(&self.l)) { match self.l.accept() { Ok(x) => self.guests.push(Client::new(x.0, false)), Err(_) => break } }
@@ -231,14 +229,8 @@ impl Serve {
 }
 impl Front for Serve {
     /// Descriptors for `resume`, which keep the window connected over the change to another app.
-    fn keep(&mut self) -> Option<String> { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; let mut s = f(raw(&self.l)); if let Some(c) = &self.c { if c.up && c.out.is_empty() && !c.video() { s += &format!(",{},{}", f(raw(&c.s)), c.sound as i32); #[cfg(target_os = "macos")] if c.frame.is_some() { s += ",shm"; } } } Some(s) }
+    fn keep(&mut self) -> Option<String> { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; let mut s = f(raw(&self.l)); if let Some(c) = &self.c { if c.up && c.out.is_empty() && !c.video() { s += &format!(",{},{}", f(raw(&c.s)), c.sound as i32); } } Some(s) }
     fn opened(&mut self) -> Option<String> { self.open.take() }
-    /// The window of a Mac has a dialog for files, and sends what somebody chooses there as the page sends what is dropped on it. A page may open none without a click of its own.
-    fn pick(&mut self) -> bool {
-        #[cfg(target_os = "macos")]
-        if let Some(c) = self.c.as_mut().filter(|c| c.up && c.frame.is_some()) { c.send(1, b"pick"); return c.flow(); }
-        false
-    }
     fn turned(&mut self, w: i32, h: i32) { self.size = (w, h); }
     /// Sleep until something happens on a socket, at most `ns`.
     fn sleep(&self, ns: u64, more: Vec<(crate::os::sock::Sock, bool)>) {
@@ -329,17 +321,6 @@ impl Front for Serve {
         if let Some(v) = &mut c.video { v.failed = true; return; }
         let w = part.w() as usize;
         let short = stride < w * 4;
-        #[cfg(target_os = "macos")]
-        if c.frame.as_mut().is_some_and(|frame| frame.write(screen, part, px, stride)) {
-            if part.b == all.b {
-                let mut header = [0u8; 12];
-                for (b, v) in header.chunks_exact_mut(2).zip([screen.0, screen.1, all.l, all.t, all.w(), all.h()]) { b.copy_from_slice(&(v as u16).to_le_bytes()); }
-                c.send(2, &header);
-                c.busy += 1;
-                c.flow();
-            }
-            return;
-        }
         let mut o: Vec<u8> = Vec::with_capacity(64 << 10);
         if part.t == all.t { for v in [screen.0, screen.1, all.l, all.t, all.w(), all.h()] { o.extend((v as u16).to_le_bytes()); } }
         // Local windows can use one literal run per row without scanning for repeated colours.
@@ -384,28 +365,6 @@ mod tests {
         assert_eq!(&b, b"\x81\x05taken");
     }
     fn client() -> Client { let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap(); Client::new(TcpStream::connect(l.local_addr().unwrap()).unwrap(), true) }
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn only_the_window_is_asked_for_a_file() {
-        use std::{io::Read, os::unix::fs::OpenOptionsExt};
-        let mut s = Serve::new(0).unwrap();
-        assert!(!s.pick(), "nobody is there");
-        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        s.c = Some(Client::new(TcpStream::connect(l.local_addr().unwrap()).unwrap(), true));
-        let mut page = l.accept().unwrap().0;
-        assert!(!s.pick(), "a page");
-        let p = std::env::temp_dir().join(format!("tinydroid-frame-{}", std::process::id()));
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p).unwrap().set_len(16 << 20).unwrap();
-        std::env::set_var("TINYDROID_FRAME", &p);
-        s.c.as_mut().unwrap().frame = crate::os::frame::Frame::open();
-        std::env::remove_var("TINYDROID_FRAME");
-        std::fs::remove_file(&p).unwrap();
-        assert!(s.pick(), "the window");
-        let mut b = [0; 6];
-        page.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-        page.read_exact(&mut b).unwrap();
-        assert_eq!(&b, b"\x81\x04pick");
-    }
     /// A piece of a message as a browser sends it
     fn piece(op: u8, last: bool, d: &[u8]) -> Vec<u8> {
         let mut o = vec![if last { 0x80 } else { 0 } | op];
@@ -497,12 +456,22 @@ mod tests {
         assert!(t.elapsed().as_millis() < 1000, "the device stood still for {} ms", t.elapsed().as_millis());
         // one of them asks for the page later
         quiet[3].write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
-        for _ in 0..2 { assert!(s.meet().is_none()); }
+        // The request may still be on its way. Wait for sockets as the
+        // window does, with a deadline also when no reply ever comes.
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let poll = |s: &mut Serve| {
+            assert!(std::time::Instant::now() < limit, "no reply from the page");
+            s.sleep(10_000_000, vec![]);
+            s.meet()
+        };
+        while !sock::knock(raw(&quiet[3])) { assert!(poll(&mut s).is_none()); }
+        quiet[3].set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();
         let mut b = [0; 15];
         quiet[3].read_exact(&mut b).unwrap();
         assert_eq!(&b, b"HTTP/1.1 200 OK");
         // and another one for the screen
         quiet[7].write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\n\r\n").unwrap();
-        assert!(s.meet().is_some_and(|c| c.up));
+        let viewer = loop { if let Some(c) = poll(&mut s) { break c; } };
+        assert!(viewer.up);
     }
 }
