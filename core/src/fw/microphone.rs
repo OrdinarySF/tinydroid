@@ -15,6 +15,22 @@ struct Record { rate: u32, channels: usize, format: u32, capacity: usize, live: 
 #[derive(Default)]
 struct Live { id: u32, start: u64, read: u64, samples: VecDeque<i16>, sum: i64, part: u32 }
 
+impl Live {
+    // The front of the queue is frame read. Move the samples along with
+    // the clock, including when the page has sent nothing for a long time.
+    fn advance(&mut self, now: u64, rate: u32, capacity: usize) -> usize {
+        let made = (now.saturating_sub(self.start) as u128 * rate as u128 / 1_000_000_000) as u64;
+        let first = made.saturating_sub(capacity as u64);
+        if first > self.read {
+            let lost = first - self.read;
+            if lost > self.samples.len() as u64 { self.sum = 0; self.part = 0; }
+            self.samples.drain(..lost.min(self.samples.len() as u64) as usize);
+            self.read = first;
+        }
+        made.saturating_sub(self.read) as usize
+    }
+}
+
 impl Input {
     fn serial(&mut self) -> u32 { self.serial = self.serial.wrapping_add(1).max(1); self.serial }
     fn add(&mut self, r: Record) -> u64 { self.next += 1; self.records.insert(self.next, r); self.next }
@@ -49,10 +65,19 @@ impl Input {
     }
     /// Ten milliseconds at the rate of the page's AudioContext. Delayed packets
     /// for an earlier request must not become the beginning of a new recording.
-    pub fn sound(&mut self, id: u32, pcm: &[u8]) {
+    pub fn sound(&mut self, id: u32, pcm: &[u8], now: u64) {
         if !self.page || id == 0 || id != self.request || pcm.len() != RATE as usize / 100 * 2 { return; }
         for r in self.records.values_mut() {
             let Some(x) = &mut r.live else { continue };
+            // The packet ends at about now. Leave room for small variations
+            // in arrival time, but keep a gap of half a packet or more silent.
+            let due = x.advance(now, r.rate, r.capacity);
+            let packet = (r.rate as usize).div_ceil(100);
+            let before = due.saturating_sub(packet);
+            if before >= x.samples.len() + packet / 2 {
+                x.samples.resize(before, 0);
+                x.sum = 0; x.part = 0;
+            }
             // Average over the time covered by each output sample. Count in
             // 1/(RATE * rate) seconds so even 44.1 kHz never drifts.
             for b in pcm.chunks_exact(2) {
@@ -86,10 +111,9 @@ impl Record {
     fn read(&mut self, now: u64, out: &mut [u8]) -> usize {
         let frame = self.frame();
         let Some(x) = &mut self.live else { return 0 };
-        let made = (now.saturating_sub(x.start) as u128 * self.rate as u128 / 1_000_000_000) as u64;
-        let n = made.saturating_sub(x.read).min(self.capacity as u64) as usize;
-        let count = n.min(out.len() / frame);
-        x.read = made - (n - count) as u64;
+        let count = x.advance(now, self.rate, self.capacity).min(out.len() / frame);
+        x.read += count as u64;
+        if count > x.samples.len() { x.sum = 0; x.part = 0; }
         for f in out[..count * frame].chunks_exact_mut(frame) {
             let v = x.samples.pop_front().unwrap_or(0);
             for b in f.chunks_exact_mut(size(self.format)) {
@@ -212,11 +236,11 @@ mod tests {
         let old = m.request;
         let ramp = packet(|i| i * 60 - 14000);
         let run = m.run;
-        m.sound(old, &ramp);
+        m.sound(old, &ramp, 10_000_000);
         assert!(m.start(b, 10_000_000));
         assert_eq!(m.run, run);
-        m.sound(old, &packet(|_| -1));
-        m.sound(m.request, &packet(|_| 8192));
+        m.sound(old, &packet(|_| -1), 20_000_000);
+        m.sound(m.request, &packet(|_| 8192), 20_000_000);
         let mono: Vec<u8> = (0..160i16).flat_map(|i| (i * 180 + 60 - 14000).to_le_bytes()).collect();
         assert_eq!(take(&mut m, a, 10, 321), mono);
         assert_eq!(take(&mut m, a, 10, 2), []);
@@ -234,14 +258,14 @@ mod tests {
         m.start(h, 0);
         let first = m.request;
         let loud = packet(|_| i16::MAX);
-        m.sound(first, &loud);
+        m.sound(first, &loud, 10_000_000);
         m.stop(h);
         m.start(h, 0);
         assert_ne!(m.run, first);
-        m.sound(first, &loud);
-        m.sound(m.request, &loud[..958]);
+        m.sound(first, &loud, 10_000_000);
+        m.sound(m.request, &loud[..958], 10_000_000);
         assert_eq!(take(&mut m, h, 10, 500), vec![128; 441]);
-        m.sound(m.request, &loud);
+        m.sound(m.request, &loud, 20_000_000);
         assert_eq!(take(&mut m, h, 20, 10), vec![255; 10]);
         m.page(false);
         assert_eq!(take(&mut m, h, 20, 500), vec![128; 431]);
@@ -261,11 +285,36 @@ mod tests {
         // Each packet lasts 110 and a quarter samples.
         for (i, first) in [4000, -2000, 0, 2000].into_iter().enumerate() {
             let level: i16 = if i % 2 == 0 { 4000 } else { -4000 };
-            m.sound(m.request, &packet(|_| level));
+            m.sound(m.request, &packet(|_| level), (i as u64 + 1) * 10_000_000);
             let b = take(&mut m, h, (i as u64 + 1) * 10, 240);
             assert_eq!(i16::from_le_bytes([b[0], b[1]]), first);
             assert_eq!(b[2..], level.to_le_bytes().repeat(if i == 3 { 110 } else { 109 }));
         }
+    }
+    #[test]
+    fn old_sound_expires_even_if_no_packet_follows() {
+        let mut m = page();
+        let h = m.add(Record::new(RATE, 1, 2, 0).unwrap());
+        m.start(h, 0);
+        m.sound(m.request, &packet(|_| 1234), 10_000_000);
+        let data = take(&mut m, h, 1000, 480 * 2 * 5);
+        assert_eq!(data.len(), 480 * 2 * 4);
+        assert!(data.iter().all(|&v| v == 0));
+    }
+    #[test]
+    fn a_gap_keeps_its_place_in_the_queue() {
+        let mut m = page();
+        let h = m.add(Record::new(16000, 1, 2, 0).unwrap());
+        m.start(h, 0);
+        m.sound(m.request, &packet(|_| 100), 10_000_000);
+        m.sound(m.request, &packet(|_| 200), 30_000_000);
+        // At 45 ms only the last five ms of the first packet are left.
+        assert_eq!(take(&mut m, h, 45, 80 * 2), 100i16.to_le_bytes().repeat(80));
+        assert_eq!(take(&mut m, h, 45, 160 * 2), [0; 320]);
+        assert_eq!(take(&mut m, h, 45, 160 * 2), 200i16.to_le_bytes().repeat(160));
+        m.sound(m.request, &packet(|_| 300), 1_000_000_000);
+        assert_eq!(take(&mut m, h, 1000, 480 * 2), [0; 960]);
+        assert_eq!(take(&mut m, h, 1000, 160 * 2), 300i16.to_le_bytes().repeat(160));
     }
     #[test]
     fn whole_frames_and_bounded_backlog() {
@@ -273,7 +322,7 @@ mod tests {
         let h = m.add(Record::new(11025, 2, 2, 0).unwrap());
         m.start(h, 0);
         let v = packet(|_| -1234);
-        for _ in 0..100 { m.sound(m.request, &v); }
+        for i in 1..=100 { m.sound(m.request, &v, i * 10_000_000); }
         assert_eq!(take(&mut m, h, 1000, 3), []);
         assert_eq!(take(&mut m, h, 1000, 5000), (-1234i16).to_le_bytes().repeat(441 * 2));
         assert_eq!(take(&mut m, h, 1000, 8), []);

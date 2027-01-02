@@ -79,10 +79,10 @@ impl Client {
     fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client { literal: std::env::var_os("TINYDROID_LITERAL_ROWS").is_some(), long: (0, vec![]), gift: None, mic: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true, held: vec![] } }
     /// Older pages only send files. Once the page offers a microphone, every
     /// binary message has a kind, including pieces of a file sent during a recording.
-    fn binary(&mut self, d: &[u8], mic: &mut tinydroid_core::fw::microphone::Input) {
+    fn binary(&mut self, d: &[u8], mic: &mut tinydroid_core::fw::microphone::Input, now: u64) {
         let data = match (self.mic, d) {
             (None, bytes) | (Some(_), [0, bytes @ ..]) => bytes,
-            (Some((id, _)), [1, a, b, c, d, pcm @ ..]) if id == u32::from_le_bytes([*a, *b, *c, *d]) => { mic.sound(id, pcm); return; }
+            (Some((id, _)), [1, a, b, c, d, pcm @ ..]) if id == u32::from_le_bytes([*a, *b, *c, *d]) => { mic.sound(id, pcm, now); return; }
             _ => return,
         };
         if let Some(g) = &mut self.gift { if data.len() as u64 <= g.left && g.f.write_all(data).is_ok() { g.left -= data.len() as u64; } }
@@ -236,7 +236,7 @@ impl Front for Serve {
         while let Some((op, d)) = c.next() {
             if op == 8 { ok = false; break; }
             if op == 9 { c.send(10, &d); continue; }
-            if op == 2 { c.binary(&d, &mut m.vm.ext.fw.mic); continue; }
+            if op == 2 { c.binary(&d, &mut m.vm.ext.fw.mic, m.vm.host.now()); continue; }
             if op != 1 { continue; }
             let s = String::from_utf8_lossy(&d).into_owned();
             let w: Vec<&str> = s.splitn(2, ' ').collect();
@@ -324,17 +324,17 @@ mod tests {
         let mut packet = vec![1, 7, 0, 0, 0];
         packet.extend([123; 960]);
         // A file on an old page can start with exactly the same bytes as a packet.
-        c.binary(&packet, &mut mic);
+        c.binary(&packet, &mut mic, 0);
         assert_eq!(c.out, b"\x81\x04more");
         c.out.clear();
         c.mic = Some((7, 7));
-        c.binary(&packet, &mut mic);
-        c.binary(&packet[..4], &mut mic);
-        c.binary(&[1, 6, 0, 0, 0], &mut mic);
-        c.binary(&[9, 7, 0, 0, 0], &mut mic);
+        c.binary(&packet, &mut mic, 0);
+        c.binary(&packet[..4], &mut mic, 0);
+        c.binary(&[1, 6, 0, 0, 0], &mut mic, 0);
+        c.binary(&[9, 7, 0, 0, 0], &mut mic, 0);
         assert!(c.out.is_empty());
         packet.insert(0, 0);
-        c.binary(&packet, &mut mic);
+        c.binary(&packet, &mut mic, 0);
         assert_eq!(c.out, b"\x81\x04more");
     }
     /// A piece of a message as a browser sends it
