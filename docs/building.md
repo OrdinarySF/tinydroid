@@ -53,6 +53,8 @@ The launcher uses `storage/` for app data. It shares pixels with the window thro
 
 Only one viewer is connected at a time, and an open page of `--serve` takes the connection from the window. Close the page, then press Command-R in the window to connect it again.
 
+Where nobody writes text, letters and digits are keys that an app sees for as long as they are held, and Ctrl+Shift+F9 opens the keys of a game.
+
 What is different there, and why, is in [architecture.md](architecture.md#macos). `cargo test -p tinydroid-core -p tinydroid` works, and so do `tests/suite.sh` and most of the other scripts if GNU's `realpath`, `stat`, `sed` and `cp` come first in the path.
 
 ## After a change
