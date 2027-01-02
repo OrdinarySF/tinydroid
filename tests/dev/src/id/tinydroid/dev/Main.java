@@ -3,6 +3,9 @@ package id.tinydroid.dev;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.*;
@@ -80,6 +83,19 @@ public class Main extends Activity {
                 View v = new View(this); v.setBackgroundColor(Color.WHITE); setContentView(v); say("still");
                 v.setOnTouchListener((w, e) -> { w.setBackgroundColor(e.getAction() == MotionEvent.ACTION_DOWN ? Color.BLUE : Color.WHITE); return true; });
             }); break;
+            case "record": {
+                AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.MIC, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 4096);
+                try {
+                    short[] samples = new short[160];
+                    r.startRecording();
+                    int n = r.read(samples, 0, samples.length);
+                    for (short v : samples) if (v != 0) throw new AssertionError("expected silence");
+                    say("recording " + n);
+                    for (int j = 0; n > 0 && j < 800; j++) n = r.read(samples, 0, samples.length);
+                    say("recording stopped " + (n == AudioRecord.ERROR_INVALID_OPERATION));
+                } finally { r.release(); }
+                break;
+            }
             case "ask": runOnUiThread(() -> requestPermissions(new String[] { "android.permission.READ_CONTACTS" }, 1)); break;
             case "bring": {
                 android.content.pm.PackageInstaller p = getPackageManager().getPackageInstaller();

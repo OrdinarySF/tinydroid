@@ -402,7 +402,7 @@ final class Adb {
                 if (!k.requestedPermissions.contains(q)) return fail("\nException occurred while executing '" + c + "':\njava.lang.SecurityException: Package " + p + " has not requested permission " + q) + 254;
                 Pm.grants(p, g -> {
                     if (c.equals("grant")) g.add(q); else g.remove(q);
-                    if (p.equals(Pm.get().app.packageName)) { Pm.granted.clear(); Pm.granted.addAll(g); }
+                    if (p.equals(Pm.get().app.packageName)) Pm.replaceGrants(g);
                 });
                 return 0;
             }

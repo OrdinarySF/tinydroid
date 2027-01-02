@@ -183,6 +183,14 @@ public abstract class Pm extends IPackageManager.Stub {
     static final int DANGER = PermissionInfo.PROTECTION_DANGEROUS;
     static final ArraySet<String> granted = new ArraySet<>();
     static void forget(String name) { if (granted.remove(name) && android.Manifest.permission.RECORD_AUDIO.equals(name)) Recording.revoke(); }
+    static void replaceGrants(java.util.Set<String> next) {
+        // Removing a permission can stop work that the app is already doing.
+        for (int i = granted.size() - 1; i >= 0; i--) {
+            String name = granted.valueAt(i);
+            if (!next.contains(name)) forget(name);
+        }
+        granted.addAll(next);
+    }
     /** What somebody has allowed an app with `pm grant`: a file for each app that has any. */
     static final File GRANTS = new File("/data/system/grants");
     static java.util.Set<String> grants(String pkg) { ArraySet<String> s = new ArraySet<>(); File f = new File(GRANTS, pkg); if (f.exists()) try { for (String x : Apps.read(f).split("\n")) if (!x.isEmpty()) s.add(x); } catch (java.io.IOException e) { } return s; }

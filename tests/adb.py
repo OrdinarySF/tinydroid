@@ -188,6 +188,14 @@ def quiet(d):
             time.sleep(5); took('a command', lambda: d.service(b'shell:dumpsys window'))
             time.sleep(5); [took('a finger on the page', lambda: (p.say(f't {a} 300 600'), p.picture(3))) for a in (0, 1)]
         for k, v in l.items(): d.ok(f'at rest: {k}', max(v) < .4, v)
+        # The page offers a microphone but sends no sound. A read gets silence
+        # until the permission is taken away from this very recorder.
+        p.say('microphone')
+        d.says('grant microphone', 0, '^$', 'shell', f'pm grant {DEV} android.permission.RECORD_AUDIO')
+        d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do record')
+        d.hears('a recorder on the page', '^recording 160$')
+        d.says('revoke microphone', 0, '^$', 'shell', f'pm revoke {DEV} android.permission.RECORD_AUDIO')
+        d.hears('revoking the permission stops the recorder', '^recording stopped true$')
         p.s.close(); d.p.terminate(); d.p.wait()
 def hands(d):
     """What a program does to an app"""
