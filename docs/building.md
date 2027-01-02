@@ -28,6 +28,33 @@ A stable Rust from the last months is fine; 1.97 and 1.99 are known to work. A c
 | `~/tinydroid-tools/fwstubs.jar` | the classes of the framework with the hidden ones, made out of the image by `tools/dev/dexstub.py`; our Java code is compiled against it |
 | `image/` | the system image, 100 MB |
 
+## On ARM64
+
+The same steps work on Linux on ARM64. There is no package for it yet.
+
+Google has `aapt2` and `zipalign`, which build our own apps, only for x86-64. The system can run them with qemu if the C library that belongs to them is there: `qemu-user-static`, and `libc6`, `libstdc++6`, `libgcc-s1` and `zlib1g` for the architecture `amd64`. The job `linux` in `.github/workflows/test.yml` shows how to install them on Ubuntu. Google's `adb` is for x86-64, too: take that of the system, with `ADB=/usr/bin/adb` for the tests.
+
+## On macOS
+
+On Apple silicon and Intel Macs, Rust and the command line tools of Xcode are enough for both programs. The steps above that make `image/` and our apps are for Linux: do them there, or in a container, and take the folder `image` along. Then
+
+    cargo build --release -p tinydroid
+    xcrun swiftc -O tools/TinyDroidWindow.swift -o target/release/TinyDroidWindow
+    target/release/TinyDroidWindow --test
+    ./target/release/tinydroid --net --sys image --data storage
+
+For games, the graphics card draws through ANGLE, which turns OpenGL ES into Metal. This builds it from its source and puts it beside the program (`x86_64` on an Intel Mac):
+
+    python3 tools/angle.py arm64 target/release
+
+With Xcode, the shaders of ANGLE itself are translated here. Its command line tools alone are enough, too: then ANGLE translates them whenever it starts. Nothing that somebody else has compiled is downloaded: the source comes from the project itself, at a commit that is written down in the script. `TINYDROID_ANGLE_DIR` names another folder with `libEGL.dylib` and `libGLESv2.dylib`. `--gl gpu` uses the graphics card for every app. Without the libraries, or with a graphics card that is not of the second GPU family for Macs or newer (`MTLGPUFamily.mac2`), the OpenGL of macOS itself draws. Settings or `--gl apple` choose that one, too.
+
+`TinyDroidWindow` is the AppKit window and must sit beside `tinydroid`, or `TINYDROID_WINDOW` names its path. The device draws into a private 16 MiB mapping that both have open; a local socket carries input, audio, frame notices and the menu. Nothing is drawn while the window is minimised or hidden. Close the window to end the device. The keys of the menu are in [usage.md](usage.md). "Open APK" on the home screen asks for a file, and files can be dropped on the window, with one app at most: an app is installed and opens, anything else goes to the Download folder of the device. `--serve 8080 --net` still opens the screen as a page in the browser.
+
+Where nobody writes text, letters and digits are keys that an app sees for as long as they are held, and Ctrl+Shift+F9 opens the keys of a game.
+
+What is different there, and why, is in [architecture.md](architecture.md#macos). `cargo test -p tinydroid-core -p tinydroid` works, and so do `tests/suite.sh` and most of the other scripts if GNU's `realpath`, `stat`, `sed` and `cp` come first in the path.
+
 ## After a change
 
 | What you changed | What to build |
@@ -78,8 +105,11 @@ Behind the address of the page, `?level=2` puts every message into its log, and 
 
     tools/dist.sh image tinydroid-linux-x86_64.tar.xz
     tools/dist-win.sh image tinydroid-windows-x86_64.zip
+    tools/dist-mac.sh tinydroid-linux-x86_64.tar.xz target/own.zip tinydroid-macos.zip    # on a Mac
 
-Both need `tools/dev/java.sh` before, and a [real computer](usage.md#one-device-per-computer), because a device starts on the way. They build the program without the test switches, start a development build once to make the index of all classes, and pack the program with the image, `LICENSE` and `NOTICE`. Beside the package they put `openjdk-classes-src.tar.gz`, the source code of the classes in the image that come from OpenJDK (`tools/licences.sh`). The GPL wants it offered at the same place, so it has to go wherever the package goes. A program from these scripts also has the Java part in it, so that it can repair the `image/` of another version when somebody updates by copying only the program (`host/src/own.rs`).
+The first two need `tools/dev/java.sh` before, and a [real computer](usage.md#one-device-per-computer), because a device starts on the way. They build the program without the test switches, start a development build once to make the index of all classes, and pack the program with the image, `LICENSE` and `NOTICE`. `dist.sh` also writes the package as a ZIP, because single files can be read out of that over the network. Beside the package they put `openjdk-classes-src.tar.gz`, the source code of the classes in the image that come from OpenJDK (`tools/licences.sh`). The GPL wants it offered at the same place, so it has to go wherever the package goes. A program from these scripts also has the Java part in it, so that it can repair the `image/` of another version when somebody updates by copying only the program (`host/src/own.rs`).
+
+`dist-mac.sh` takes the image out of the Linux package and compiles the program, its window and ANGLE for the processor of the Mac that it runs on. `tests/macpack.sh` tries such a package.
 
 Before you give a package to others, read the next section, [NOTICE](../NOTICE) and the [license](../LICENSE), which does not allow business use.
 
@@ -137,14 +167,14 @@ What every start needs should lie on the same pages, because pages are what memo
 
 ## Making a release
 
-1. Raise the version in `host/Cargo.toml`, `host/win/tinydroid.rc` (there also in the form `0,12,0,0`) and `host/win/tinydroid.manifest`. Then make the resource file again:
+1. Raise the version in `host/Cargo.toml`, `host/win/tinydroid.rc` (there also in the form `0,12,1,0`) and `host/win/tinydroid.manifest`. Then make the resource file again:
 
        cd host/win && python3 -m ziglang rc /:auto-includes none /:output-format coff /:target x64 tinydroid.rc tinydroid.o
 
 2. Run all tests ([testing.md](testing.md)). If a library has another version now, or the image has changed, correct `NOTICE`. Describe the release in `docs/releases/v<version>.md`.
-3. Push the tag: `git tag v0.12.0 && git push origin v0.12.0`. GitHub builds both packages from nothing, tries the Windows package on a Windows of its own, and publishes everything together (`.github/workflows/release.yml`): the packages, the single program for an update, `LICENSE` and `NOTICE`, `openjdk-classes-src.tar.gz` and the checksums. If the check fails, the release stays a draft. To try a branch on a real Windows without publishing anything, run `gh workflow run release.yml --ref <branch> -f publish=false`; its version must not have a release yet.
+3. Push the tag: `git tag v0.12.1 && git push origin v0.12.1`. GitHub builds all packages from nothing, tries those for Windows and the Mac on computers of its own, and publishes everything together (`.github/workflows/release.yml`): the packages, the single program for an update, `LICENSE` and `NOTICE`, `openjdk-classes-src.tar.gz` and the checksums. If the check fails, the release stays a draft. To try a branch on a real Windows without publishing anything, run `gh workflow run release.yml --ref <branch> -f publish=false`; its version must not have a release yet.
 
-   `tools/release.sh OUT` makes the same files on a computer of your own. Try them, and publish them with GitHub's tool:
+   `tools/release.sh OUT` makes the same files on a computer of your own, except those for the Mac. Try them, and publish them with GitHub's tool:
 
-       gh release create v0.12.0 --title "Tinydroid 0.12.0" --notes-file docs/releases/v0.12.0.md OUT/*
+       gh release create v0.12.1 --title "Tinydroid 0.12.1" --notes-file docs/releases/v0.12.1.md OUT/*
 4. On Windows, copy only the new program into the folder of the version before, and look whether apps and data are still there.

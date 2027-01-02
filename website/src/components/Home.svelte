@@ -88,11 +88,13 @@
           <h3>Windows</h3>
           <p>64-bit, Windows 10 1803 or newer. Unpack the ZIP, start <code>tinydroid-v&lt;version&gt;.exe</code> and drag an APK into the window.</p>
           <p>The program is not signed, so Windows may warn about it. <a href={link('/docs/usage#a-virus-warning')}>Why, and how to check</a></p>
+          <h3>macOS</h3>
+          <p>11 or newer, Apple silicon or Intel. Start <code>./tinydroid</code> in the Terminal. It is not signed either: <a href={link('/docs/usage#macos')}>how to start it</a>.</p>
         </div>
         <div>
           <h3>Linux</h3>
-          <p>x86-64, glibc 2.35 or newer. Unpack the archive, start it, and open <code>http://localhost:8080</code>.</p>
-          <div class="code"><pre tabindex="0"><code>./tinydroid --serve 8080 --net</code></pre></div>
+          <p>x86-64, glibc 2.35 or newer. Unpack the archive, start it, and drag an APK into the window.</p>
+          <div class="code"><pre tabindex="0"><code>./tinydroid</code></pre></div>
           <p>In the <a href={link('/docs/building#webassembly')}>browser</a> the same runtime works as WebAssembly, slower and without a network.</p>
         </div>
       </div>
