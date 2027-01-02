@@ -57,7 +57,7 @@ pub struct Serve { l: TcpListener, c: Option<Client>, guests: Vec<Client>, pub d
 struct Gift { f: std::fs::File, part: String, dir: String, name: String, left: u64 }
 /// `busy`: so many parts of the picture are on their way to the window; `new`: it has not got any yet; `held`: the keys that are down there;
 /// `long`: what has come of a message that is in pieces
-struct Client { window: Option<window::Window>, long: (u8, Vec<u8>), gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool, held: Vec<i32> }
+struct Client { window: Option<window::Window>, literal: bool, long: (u8, Vec<u8>), gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool, held: Vec<i32> }
 /// So long can a message from the page be. Files come in pieces of 32 KiB, so this is for texts.
 const MOST: usize = 16 << 20;
 /// A line as runs of equal pixels and of others
@@ -76,7 +76,7 @@ fn runs(row: &[u32], o: &mut Vec<u8>) {
 fn sha1(d: &[u8]) -> Vec<u8> { let mut h = tinydroid_core::crypto::Hash::new(tinydroid_core::crypto::SHA1); h.update(d); h.finish() }
 fn b64(d: &[u8]) -> String { let a = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; d.chunks(3).map(|c| { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; (0..4).map(|i| if i <= c.len() { a[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }).collect::<String>() }).collect() }
 impl Client {
-    fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client { window: None, long: (0, vec![]), gift: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true, held: vec![] } }
+    fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client { window: None, literal: std::env::var_os("TINYDROID_LITERAL_ROWS").is_some(), long: (0, vec![]), gift: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true, held: vec![] } }
     fn send(&mut self, op: u8, d: &[u8]) { self.piece(op, d, true) }
     /// A message can come in pieces: the first one says what it is, the others are 0.
     fn piece(&mut self, op: u8, d: &[u8], last: bool) {
@@ -160,7 +160,7 @@ impl Gift {
     }
 }
 /// Copy a file of this computer into the device: its name there, and whether it is an app
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn take(data: &str, path: &str) -> Option<(String, bool)> {
     let mut f = std::fs::File::open(path).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
     let mut g = Gift::new(data, 0, std::path::Path::new(path).file_name()?.to_str()?)?;
@@ -260,10 +260,21 @@ impl Front for Serve {
         let short = stride < w * 4;
         let mut o: Vec<u8> = Vec::with_capacity(64 << 10);
         if part.t == all.t { for v in [screen.0, screen.1, all.l, all.t, all.w(), all.h()] { o.extend((v as u16).to_le_bytes()); } }
-        let mut row = vec![0u32; w];
-        for l in px.chunks_exact(stride) {
-            for (x, v) in row.iter_mut().enumerate() { *v = if short { tinydroid_core::gfx::paint::from565(l[x * 2] as u32 | (l[x * 2 + 1] as u32) << 8) } else { u32::from_le_bytes(l[x * 4..x * 4 + 4].try_into().unwrap()) | 0xff00_0000 }; }
-            runs(&row, &mut o);
+        // Local windows can use one literal run per row without scanning for repeated colours.
+        if c.literal && !short && w <= 0xffff {
+            o.reserve((w * 4 + 4) * (px.len() / stride));
+            for l in px.chunks_exact(stride) {
+                o.extend_from_slice(&(0x8000_0000 | w as u32).to_le_bytes());
+                let start = o.len();
+                o.extend_from_slice(&l[..w * 4]);
+                for pixel in o[start..].chunks_exact_mut(4) { pixel[3] = 255; }
+            }
+        } else {
+            let mut row = vec![0u32; w];
+            for l in px.chunks_exact(stride) {
+                for (x, v) in row.iter_mut().enumerate() { *v = if short { tinydroid_core::gfx::paint::from565(l[x * 2] as u32 | (l[x * 2 + 1] as u32) << 8) } else { u32::from_le_bytes(l[x * 4..x * 4 + 4].try_into().unwrap()) | 0xff00_0000 }; }
+                runs(&row, &mut o);
+            }
         }
         c.piece(if part.t == all.t { 2 } else { 0 }, &o, part.b == all.b);
         if let Some(window) = &mut c.window {

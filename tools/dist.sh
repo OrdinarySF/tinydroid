@@ -1,5 +1,5 @@
 #!/bin/bash
-# dist.sh <image dir> <out.tar.xz>: the Linux version, ready to run, and beside it openjdk-classes-src.tar.gz, which has to go wherever the package goes
+# dist.sh <image dir> <out.tar.xz>: the Linux version, ready to run, and beside it the same as a ZIP, and openjdk-classes-src.tar.gz, which has to go wherever the package goes
 set -e
 cd "$(dirname "$0")/.."; I=$(realpath $1); O=$(realpath -m $2); T=$(mktemp -d); D=$T/tinydroid-linux-x86_64
 bash tools/licences.sh "$I" "$(dirname "$O")"; python3 -B tools/mkimage.py --world "$I"
@@ -20,4 +20,6 @@ target/quick/tinydroid --sys $D/image --data $T/storage --no-adb --script "wait 
 for x in classes facts; do rm -f $D/image/system/framework/$x-*.idx; mv $(ls -S $T/storage/data/cache/$x-*.idx | head -1) $D/image/system/framework/; done
 mkdir -p $D/image/system/etc/apps; mv $T/storage/data/system/apps/system-app-home.apk.{txt,png} $D/image/system/etc/apps/ 2>/dev/null || true
 mkdir -p $D/storage/data/app
-tar -C $T --sort=name --owner=0 --group=0 --numeric-owner -cf - tinydroid-linux-x86_64 | xz -T0 -6 > $O; rm -rf $T; ls -la $O
+tar -C $T --sort=name --owner=0 --group=0 --numeric-owner -cf - tinydroid-linux-x86_64 | xz -T0 -6 > $O
+# the same as a ZIP: single files can be read out of that over the network, and a .tar.xz has to be fetched whole. -y keeps the links of the image
+Z=${O%.tar.xz}.zip; rm -f "$Z"; (cd $T && find tinydroid-linux-x86_64 | LC_ALL=C sort | zip -q -9 -X -y -@ "$Z"); rm -rf $T; ls -la $O "$Z"

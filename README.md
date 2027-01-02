@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-free%20for%20personal%20use-2747FF" alt="License: free for personal use"></a>
-  <img src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux%20%C2%B7%20browser-2747FF" alt="Runs on Windows, Linux and in the browser">
+  <img src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux%20%C2%B7%20browser-2747FF" alt="Runs on Windows, macOS, Linux and in the browser">
   <img src="https://img.shields.io/badge/Android-11%20(API%2030)-2747FF" alt="Android 11, API 30">
 </p>
 
@@ -35,11 +35,9 @@ Tinydroid is free for personal use and for developers who work alone, also for a
 
 **Windows** (64-bit, Windows 10 1803 or newer): download the ZIP from [Releases](https://github.com/zhinea/tinydroid/releases), unpack it, run `tinydroid-v<version>.exe` and drag an APK into the window. The program is not signed, so Windows may warn that the publisher is unknown, and Windows Defender may flag the download. [Why, and how to check](docs/usage.md#a-virus-warning).
 
-**Linux** (x86-64): unpack the `.tar.xz` from the same place or [build it](docs/building.md), then
+**macOS** (11 or newer): download the ZIP for your processor from the same place, `arm64` for Apple silicon or `x86_64` for Intel. The program is not signed, so macOS has to be told once that you trust it. [How to start it](docs/usage.md#macos)
 
-    ./tinydroid --serve 8080 --net
-
-and open http://localhost:8080. Versions after 0.11.5 also have a window: run `./tinydroid` and drag an APK into it. [More about it](docs/usage.md#linux)
+**Linux** (x86-64): unpack the `.tar.xz` from the same place, run `./tinydroid` and drag an APK into the window. [Build it](docs/building.md) yourself for ARM64. [More about it](docs/usage.md#linux)
 
 **Browser**: the same runtime as WebAssembly, slower, without a JIT. See [building.md](docs/building.md).
 

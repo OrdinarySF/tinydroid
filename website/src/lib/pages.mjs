@@ -69,7 +69,7 @@ export { releases };
 
 export const home = {
   path: '/', title: 'Tinydroid: run Android apps in a few MB of RAM',
-  description: 'Tinydroid runs Android 11 apps on Windows, Linux and in browsers without emulating a phone. One open app: 2,962 MB in the emulator, 6 MB here. In use: 25 MB on average.',
+  description: 'Tinydroid runs Android 11 apps on Windows, macOS, Linux and in browsers without emulating a phone. One app: 2,962 MB in the emulator, 6 MB here. In use: 25 MB on average.',
 };
 export const start = {
   path: '/docs', nav: 'Documentation', title: 'Tinydroid documentation',

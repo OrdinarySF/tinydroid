@@ -1,6 +1,6 @@
 # Getting started
 
-Tinydroid runs apps for Android 11 on Windows and Linux without emulating a phone. This page goes from the download to an open app. The [usage page](../../docs/usage.md) has everything else.
+Tinydroid runs apps for Android 11 on Windows, macOS and Linux without emulating a phone. This page goes from the download to an open app. The [usage page](../../docs/usage.md) has everything else.
 
 It is experimental. Of 368 free apps that were tried, 169 do what they are for, and 20 do not work at all. [The list](../../docs/apps.md) says which.
 
@@ -24,6 +24,27 @@ The program is not signed. Windows may show "Windows protected your PC" the firs
 
 The buttons below the screen are Back, Home and, on the right, three dots with the quick settings. Apps may use the network, unless you turn that off there.
 
+## macOS
+
+You need macOS 11 or newer, on a real Mac: no virtual machine.
+
+1. Open the Terminal and download the package, with `x86_64` instead of `arm64` on a Mac with an Intel processor:
+
+       curl -LO https://github.com/zhinea/tinydroid/releases/download/v0.12.1/tinydroid-v0.12.1-macos-arm64.zip
+
+2. Unpack it and go into the folder:
+
+       unzip -q tinydroid-v0.12.1-macos-arm64.zip
+       cd tinydroid-macos-arm64
+
+3. Start it:
+
+       ./tinydroid
+
+4. Drag an APK into the window.
+
+The program is not signed. [What macOS says about that](../../docs/usage.md#macos) if a browser has downloaded it.
+
 ## Linux
 
 You need x86-64 and glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 or Fedora 36, on a real computer: no virtual machine, no WSL and no container.
@@ -36,11 +57,11 @@ You need x86-64 and glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 or Fedora
 
 3. Start it:
 
-       ./tinydroid --serve 8080 --net
+       ./tinydroid
 
-4. Open `http://localhost:8080` and drop an APK on the page.
+4. Drag an APK into the window.
 
-The screen is then a page that only this computer can open. Versions after 0.11.5 also have a window: run `./tinydroid` without options and drag an APK into it. [What the window needs](../../docs/usage.md#linux).
+[What the window needs](../../docs/usage.md#linux). With `./tinydroid --serve 8080 --net` the screen is a page instead, `http://localhost:8080`, that only this computer can open.
 
 With `--serve`, apps have no network unless you say `--net`, and without `--adb` nothing listens for adb.
 

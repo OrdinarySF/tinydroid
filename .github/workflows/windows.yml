@@ -20,7 +20,7 @@ jobs:
     steps:
       - run: |
           if (!$env:TAG) { $env:TAG = gh release view --json tagName --jq .tagName; "TAG=$env:TAG" >> $env:GITHUB_ENV }
-          gh release download $env:TAG -p "tinydroid-$env:TAG*.zip"; tar -xf "tinydroid-$env:TAG.zip"
+          gh release download $env:TAG -p "tinydroid-$env:TAG.zip" -p "tinydroid-$env:TAG-check.zip"; tar -xf "tinydroid-$env:TAG.zip"
           # (up to 0.11.1 the test apps were in the package itself)
           if (Test-Path "tinydroid-$env:TAG-check.zip") { tar -xf "tinydroid-$env:TAG-check.zip" -C tinydroid-windows }
       - name: what Windows Defender says about the files (it ends nothing here, one has to read it)
