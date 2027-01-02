@@ -458,6 +458,35 @@ fn turns(r: &mut Report, a: &All) {
         r.is(now == (all.0, all.1, all.2, all.3 + 1) && (card == 0 || place(card) != all) && bad.is_empty(), &format!("full screen: the window {now:?}, the frames {}, the monitor {all:?}, {}", if card == 0 { "without one of their own".into() } else { format!("{:?}", place(card)) }, if bad.is_empty() { "clicks arrive where they should".into() } else { bad.join(", ") }));
         full(false);
         r.is(place(w) == before, &format!("after full screen the window is where it was: {:?} and {before:?}", place(w)));
+        // the quick settings lie above that picture in a window of their own, as big as everything else on this monitor, and go with the size of the picture
+        // (every app has a process of its own, so it is no longer the one from the beginning)
+        let pid = t.pid;
+        let pane = || unsafe {
+            let p = far("user32.dll", c"FindWindowExW");
+            if p == 0 { return 0; }
+            let f: unsafe extern "system" fn(H, H, *const u16, *const u16) -> H = std::mem::transmute(p);
+            let mut h = 0;
+            loop { h = f(0, h, wide("STATIC").as_ptr(), std::ptr::null()); let mut p = 0; if h == 0 { return 0; } GetWindowThreadProcessId(h, &mut p); if p == pid && IsWindowVisible(h) != 0 { return h; } }
+        };
+        let own = { let s = super::window::seen(w, dev); (s.r - s.l, s.b - s.t) == dev };
+        t.button(crate::bar::MORE);
+        rest(1500);
+        let small = pane();
+        full(true);
+        let (p, k) = (pane(), |v: i32| v * super::window::dpi() / 96);
+        let edge = super::window::seen(w, dev).r;
+        let (x, y, pw, ph) = if p == 0 { (0, 0, 0, 0) } else { place(p) };
+        // what one sees there: white near its upper edge, and in its corner the same as beside it
+        let see = |x: i32, y: i32| unsafe { let f = far("gdi32.dll", c"GetPixel"); if f == 0 { return u32::MAX; } let f: unsafe extern "system" fn(H, i32, i32) -> u32 = std::mem::transmute(f); let d = GetDC(0); let c = f(d, x, y); ReleaseDC(0, d); c };
+        let (white, corner, beside) = (see(x + pw / 2, y + 3), see(x, y), see(x - 2, y - 2));
+        let like = (0..3).all(|i| ((corner >> (i * 8) & 255) as i32 - (beside >> (i * 8) & 255) as i32).abs() < 48);
+        let seen = white == u32::MAX || white == 0xff_ffff && like;
+        r.is(p != 0 && (small != 0) != own && (pw - k(340)).abs() < 3 && (all.0 + edge - x - pw - k(8)).abs() < 4 && seen, &format!("full screen: the quick settings have {pw}x{ph} at {x},{y}, {}", if white == u32::MAX { "what one sees there cannot be read".into() } else { format!("colours {white:06x}, {corner:06x} in the corner, {beside:06x} beside it") }));
+        full(false);
+        let back = pane();
+        t.button(crate::bar::MORE);
+        rest(1000);
+        r.is((back != 0) != own && pane() == 0, &format!("and nothing of them stays behind: {}", if pane() != 0 { "one is still there" } else if (back != 0) == own { "not as before in the window" } else { "gone" }));
         unsafe { PostMessageW(t.w, 0x10, 0, 0); WaitForSingleObject(t.old, 10_000); }
         Some(())
     };

@@ -32,6 +32,7 @@ final class Robust {
     static native int spare();
     static native int cage();
     static native int visit();
+    static native int leave();
     static native int table(int how);
     static native void cycle(Throwable t);
     static native void crash();
@@ -40,6 +41,8 @@ final class Robust {
     static volatile Object held;
     static Thread guest;
     static void record() { guest = Thread.currentThread(); }
+    /** Of the thread that was here last: 1 if it lives, 2 if it is this one */
+    static int over() { return (guest.isAlive() ? 1 : 0) | (guest == Thread.currentThread() ? 2 : 0); }
 
     /** Many apps keep nothing but the descriptor: the finalizer of who opened the file closes it. */
     static FileDescriptor borrow(File f) throws IOException { return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).getFileDescriptor(); }
@@ -208,6 +211,7 @@ final class Robust {
         s.test("16 MiB of nothing", () -> eq(spare(), 0));
         s.test("a heap in a place of four gigabytes", () -> eq(cage(), 0));
         s.test("native threads that just end", () -> { eq(visit(), 0); Thread t = guest; LockSupport.unpark(t); t.join(2000); eq(t.isAlive(), false); LockSupport.unpark(t); });
+        s.test("native threads that leave Java and come again", () -> { eq(leave(), 0); guest.join(2000); eq(guest.isAlive(), false); });
         s.test("whoever starts something goes on for a moment first", () -> {
             java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
             android.os.HandlerThread h = new android.os.HandlerThread("early"); h.start(); android.os.Handler post = new android.os.Handler(h.getLooper());

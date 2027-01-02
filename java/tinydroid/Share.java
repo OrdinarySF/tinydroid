@@ -48,7 +48,7 @@ public final class Share extends Activity {
     private static final String WHICH = "tinydroid.which";
     private void those(String type) {
         PackageManager pm = getPackageManager();
-        List<ResolveInfo> l = Pm.get().activities(what, type, 0x10000);
+        List<ResolveInfo> l = Pm.get().activities(what, type, 0x10000, true);
         for (ResolveInfo r : l) {
             if (r.priority != l.get(0).priority) break;
             CharSequence n = r.loadLabel(pm), app = r.activityInfo.applicationInfo.loadLabel(pm);

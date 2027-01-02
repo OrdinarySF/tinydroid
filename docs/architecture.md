@@ -317,6 +317,8 @@ There is no database of packages: `Pm.java` reads manifests straight from the AP
 
 `Queries.java` has the rules of Android 11 about which other apps an app sees. `Pm.sees` is the one place that decides. The manifest of the app is read when it asks about others for the first time, or when one comes or goes, and those of the others only if it asks for what they open or for their providers; nothing of that is written down.
 
+A search for activities (`Pm.activities`) looks into the manifests of the others that the app sees, and one that is to open something looks into all, because Android 11 does not ask there who sees whom. Manifests of apps that are not seen are kept apart from the others for that, so that nobody who asks for a name gets an answer from them. Some things stay with the system although another app takes them, too: a page goes to the browser of the computer, and what is shared or opened as a file goes to the sheet of `Share.java`, which copies the files before their app goes.
+
 When several activities take an intent equally well, `Pm.resolveIntent` answers with `ResolverActivity`, and `Atm` shows the sheet of `Share.java`.
 
 ### Work for later, accounts, permissions

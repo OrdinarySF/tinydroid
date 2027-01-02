@@ -304,6 +304,29 @@ fn attach_java(vm: &mut Vm, c: &mut Ctx, daemon: bool) -> NRes {
     let name = if a != 0 && r64(a + 8) != 0 { unsafe { cstr(r64(a + 8)) } } else { String::new() };
     java_thread(vm, c, name, daemon, 0, |vm, _| { vm.ctx().unwrap().cpu.w(0, 0); Ok(0) })
 }
+/// A thread of native code says goodbye. For Java it ends there like any other one, and if it comes again it is a new one. Android stops an app that does this while
+/// Java code is still waiting below; here such a thread just stays what it is.
+fn detach_java(vm: &mut Vm, c: &mut Ctx) -> NRes {
+    let peer = vm.t().peer;
+    if peer == 0 { return Ok(-1i64 as u64); }
+    // (`native_thread` in proc.rs begins with this frame, and nothing else does)
+    let alone = c.of == 0 && c.started && matches!(&c.frames[..], [f] if f.sp == 0 && f.vmfp != u32::MAX && matches!(f.kind, FrameKind::Host(..)));
+    if !alone { vm.log(5, "jni", "DetachCurrentThread on a thread that still runs Java code"); return Ok(-1i64 as u64); }
+    c.exc = 0;
+    detached(vm, &[peer, 1], Ok(0))
+}
+/// Whatever the end of a thread calls comes back here, and then to the native code.
+fn detached(vm: &mut Vm, st: &[u32], r: Result<u64, Ref>) -> NRes {
+    match crate::natives::lang::thread_exit(vm, st, r) {
+        Err(Trap::Call(mut k)) => { k.cont = Some(detached); Err(Trap::Call(k).retry()) }
+        r => {
+            vm.t().peer = 0;
+            let c: *mut Ctx = vm.ctx().unwrap(); let c = unsafe { &mut *c };
+            c.locals.truncate(1); c.marks.clear(); env_plain(vm, c); c.cpu.w(0, 0);
+            r
+        }
+    }
+}
 /// For a function of ours on a thread of native code that needs Java: it goes on when the thread is one of Java's, too.
 pub(super) fn with_java(vm: &mut Vm, c: &mut Ctx, what: u32, go: fn(&mut Vm, u32) -> NRes) -> NRes { java_thread(vm, c, String::new(), true, what, go) }
 fn java_thread(vm: &mut Vm, c: &mut Ctx, name: String, daemon: bool, what: u32, go: fn(&mut Vm, u32) -> NRes) -> NRes {
@@ -325,7 +348,7 @@ pub fn functions(r: &mut dyn Table) {
     r.f("DestroyJavaVM", |_, _| Ok(0));
     r.f("AttachCurrentThread", |vm, c| attach_java(vm, c, false));
     r.f("AttachCurrentThreadAsDaemon", |vm, c| attach_java(vm, c, true));
-    r.f("DetachCurrentThread", |_, _| Ok(0));
+    r.f("DetachCurrentThread", detach_java);
     r.f("GetEnv", |vm, c| { if vm.t().peer == 0 { if x!(c, 1) != 0 { w64(x!(c, 1), 0); } return Ok(-2i64 as u64); } let p = x!(c, 1); env_out(vm, c, p); Ok(0) });
     r.f("GetVersion", |_, _| Ok(0x10006));
     r.f("GetJavaVM", |vm, c| { w64(x!(c, 1), vm.proc().jvm); Ok(0) });

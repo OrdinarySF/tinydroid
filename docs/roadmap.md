@@ -18,7 +18,7 @@ Nothing here has a date.
 | Notifications outside of the window of their app: on the home screen, or on the desktop of the computer | `java/tinydroid/Notes.java`, `Shade.java` |
 | Alarms and jobs run only while their app is open, because one app is alive at a time | `java/tinydroid/Misc.java`, `Jobs.java` |
 | Services that a manifest puts into a second process are not started | `java/tinydroid/Am.java` |
-| Of the other apps that an app sees, a search finds only the main activities, not what else takes an intent, and no providers | `others` in `java/tinydroid/Pm.java` |
+| Of the other apps that an app sees, a search finds the activities, but no services, receivers and providers: one app is alive at a time, so nobody would answer | `find` in `java/tinydroid/Pm.java` |
 | Debugger (JDWP) | `core/src/adb/`, `core/src/interp.rs` |
 | Camera, location, sensors | `java/tinydroid/Services.java`, `core/src/fw/bits.rs` |
 | A microphone in the windows of Linux and Windows | `core/src/fw/microphone.rs` has the input from the page of `--serve` |

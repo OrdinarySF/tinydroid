@@ -338,6 +338,8 @@ pub trait Host {
     /// painted. `moving`: get some if there is none. None: the picture comes through `show`, in parts. Whoever has asked has to make a picture there
     /// and say so with `there`.
     fn kept(&mut self, _w: i32, _h: i32, _moving: bool) -> Option<Sheets> { None }
+    /// Show this above the picture, in pixels of the monitor, until there is another one or none. False: nothing can be shown there, so it stays in the picture.
+    fn over(&mut self, _p: Option<&crate::fw::view::Pane>) -> bool { false }
     /// The picture is whole, and these parts of it are not as they were.
     fn there(&mut self, _changed: &[crate::gfx::geom::IRect]) {}
     /// A font of this computer for a script that the image has none for: its bytes, and which one in a collection

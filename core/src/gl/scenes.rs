@@ -503,6 +503,28 @@ mod tests {
         }
         assert!(bad.is_empty(), "red was sent, then green, and the vertex shader read: {bad:?}");
     }
+    /// A texture whose filter nobody has set is mixed from the two nearest levels, as OpenGL ES says: half way between a black and a white one it is grey.
+    #[test]
+    fn whoever_sets_no_filter() {
+        let mut g = mine(3);
+        for (target, want) in [(0x0de1i64, 0x2702), (0x8513, 0x2702), (0x806f, 0x2702), (0x8c1a, 0x2702), (0x8d65, 0x2601)] {
+            let (mut t, mut f) = (0u32, 0i32);
+            g.call("glGenTextures", &[1, &mut t as *mut u32 as usize as i64], &[]);
+            g.call("glBindTexture", &[target, t as i64], &[]);
+            g.call("glGetTexParameteriv", &[target, 0x2801, &mut f as *mut i32 as usize as i64], &[]);
+            assert_eq!(f, want, "target {target:#x}: {f:#x}, not {want:#x}");
+        }
+        for l in 0..5 { let px = vec![if l == 0 { 0u8 } else { 255 }; 4 << (8 - 2 * l)]; g.call("glTexImage2D", &[0x0de1, l, 0x1908, 16 >> l, 16 >> l, 0, 0x1908, 0x1401, px.as_ptr() as usize as i64], &[]); }
+        let p = program(&mut g, V, "precision highp float; varying vec4 v; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, v.xy); }");
+        let l = at(&mut g, p, c"s");
+        g.call("glUniform1i", &[l, 0], &[]);
+        // each pixel is as wide as the root of two texels
+        let e = SIZE as f32 * 2f32.sqrt() / 16.;
+        draw(&mut g, 5, &[-1., -1., 0., 1., 0., 0., 0., 0., 1., -1., 0., 1., e, 0., 0., 0., -1., 1., 0., 1., 0., e, 0., 0., 1., 1., 0., 1., e, e, 0., 0.], &[4, 4]);
+        assert_eq!(g.call("glGetError", &[], &[]) as u32, 0);
+        let px = read(&mut g);
+        assert!(px.chunks(4).all(|p| (120..=136).contains(&p[0])), "not grey: {:?}", &px[..4]);
+    }
     /// Lines of a frame that somebody asks for in any order are those of the whole picture, also where its last tiles are not complete, and nothing shines through a solid one.
     #[test]
     fn line_by_line() {
