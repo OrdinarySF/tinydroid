@@ -637,11 +637,11 @@ Microphone
 Allow {0} to record audio?
 要允许“{0}”录音吗？
 
-Allow microphone for this app
-允许此应用使用麦克风
+Unmute microphone
+麦克风已静音，点击开启
 
-Microphone ready. Turn off
-麦克风已就绪，点击关闭
+Requesting microphone. Cancel
+正在申请麦克风，点击取消
 
 Stop sharing microphone
 停止共享麦克风

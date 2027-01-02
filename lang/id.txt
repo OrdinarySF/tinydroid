@@ -637,11 +637,11 @@ Mikrofon
 Allow {0} to record audio?
 Izinkan {0} merekam audio?
 
-Allow microphone for this app
-Izinkan aplikasi ini menggunakan mikrofon
+Unmute microphone
+Nyalakan mikrofon
 
-Microphone ready. Turn off
-Mikrofon siap. Matikan
+Requesting microphone. Cancel
+Meminta mikrofon. Batalkan
 
 Stop sharing microphone
 Berhenti membagikan mikrofon

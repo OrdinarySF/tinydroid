@@ -54,9 +54,9 @@ On macOS the same window opens when `TinyDroidWindow` sits beside the program (s
 
 Files that you drop on the page go to the Download folder of the device, APKs are installed. What you copy into `storage/data/app` is installed as well. `storage` is made next to the program, or at the top of the source tree if the program was started from `target`.
 
-An app that records sound with `AudioRecord` can use the microphone of the browser. Open the page on `localhost` in a browser with AudioWorklet. Allow the app to record in Android. When it first tries to record, click **Allow microphone for this app** below the screen and give the browser permission. If you have to hold a button to speak, hold it again.
+Open the page on `localhost` in a browser with AudioWorklet. When an app with Android recording permission starts `AudioRecord`, the page asks the browser for the microphone. The browser may ask you for permission. If you reload during a recording, the new page asks again as soon as it receives the request. Opening the page while no app is recording leaves the microphone off.
 
-The browser releases the microphone between recordings. Click **Stop sharing microphone** while recording or **Microphone ready. Turn off** between recordings to turn it off for the app. Changing apps or losing the connection turns it off as well. Until the page sends sound, recordings contain silence.
+**Stop sharing microphone** mutes the tab until you choose **Unmute microphone**. The tab remembers a mute across reloads when session storage is available. If the browser blocks an attempt, check its permissions and use **Try again**. Recordings contain silence until sound arrives. The page releases its tracks when the last recording stops, the page is hidden or another page takes the screen. When visible again it can resume an active recording.
 
 With `--serve`, apps have no network unless you say `--net`.
 

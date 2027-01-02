@@ -15,7 +15,13 @@ const $ = i => document.getElementById(i), c = $('c'), g = c.getContext('2d', { 
 let ws, img, px, down = false, last = '', typing = false, half = false;
 const say = m => ws.readyState === 1 && ws.send(m);
 let ac, heard = 0;
-const listen = () => { if (!ac) { ac = new AudioContext({ sampleRate: 48000 }); say('sound'); } if (ac.state === 'suspended') ac.resume(); };
+const listen = () => {
+  if (!ac || ac.state === 'closed') {
+    ac = new AudioContext({ sampleRate: 48000 });
+    heard = 0; worklet = null; say('sound');
+  }
+  if (ac.state === 'suspended' || ac.state === 'interrupted') ac.resume().catch(() => {});
+};
 const hear = d => {   // 48 kHz, left and right in turn; pieces follow each other without a gap
   if (!ac || ac.state !== 'running') return;
   const n = d.length / 2, b = ac.createBuffer(2, n, 48000), l = b.getChannelData(0), r = b.getChannelData(1), t = ac.currentTime;
@@ -23,37 +29,39 @@ const hear = d => {   // 48 kHz, left and right in turn; pieces follow each othe
   if (heard < t + .01) heard = t + .06; else if (heard > t + .4) return;
   const s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(heard); heard += n / 48000;
 };
-// The page offers a microphone, but only a person can switch it on, and only
-// for as long as an app asks. The audio thread sends ten milliseconds at a time.
+// Only an active, Android-authorized recording needs an input track.
+// The browser decides whether to ask permission. Remember only a deliberate mute.
 const canRecord = window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.AudioContext && window.AudioWorkletNode;
-const button = $('mic');
-let request = 0, run = 0, enabled = false, failed = false, capture, worklet;
+const button = $('mic'), muteKey = 'tinydroid.mic.muted';
+let request = 0, run = 0, muted = false, failed = false, away = false, capture, worklet;
+try { muted = sessionStorage.getItem(muteKey) === '1'; } catch {}
 function showMic() {
-  button.hidden = !run;
-  button.setAttribute('aria-pressed', String(enabled));
-  button.textContent = capture ? '[[Stop sharing microphone]]' : enabled ? '[[Microphone ready. Turn off]]' : failed ? '[[Microphone unavailable. Try again]]' : '[[Allow microphone for this app]]';
+  button.hidden = !canRecord || (!request && !muted && !failed);
+  button.setAttribute('aria-pressed', String(!!capture));
+  button.textContent = capture?.live ? '[[Stop sharing microphone]]' : capture ? '[[Requesting microphone. Cancel]]' : failed ? '[[Microphone unavailable. Try again]]' : '[[Unmute microphone]]';
 }
 function releaseMic() {
   const old = capture; capture = null;
   if (!old) return;
+  clearTimeout(old.timeout);
+  old.stream?.getTracks().forEach(t => t.stop());
   old.source?.disconnect();
   if (old.node) { old.node.port.onmessage = null; old.node.port.postMessage(0); old.node.disconnect(); }
-  old.stream?.getTracks().forEach(t => t.stop());
 }
-function mute(error) {
-  enabled = false; failed = error;
-  releaseMic(); showMic();
-  if (request) say('mute');
+function syncMic() {
+  if (!request || !canRecord || muted || failed || away || document.hidden || taken || ws?.readyState !== 1) {
+    const hadTrack = !!capture;
+    releaseMic();
+    if (request && hadTrack && ws?.readyState === 1) say('mute');
+  } else if (!capture) share();
+  showMic();
 }
 function microphone(id, group) {
-  // A person can allow several voice messages in the same app. Each one
-  // releases the microphone. A different app or page needs a new click.
-  if (!id || group !== run) releaseMic();
-  if (!group) enabled = failed = false;
-  run = group; request = id;
-  if (capture) capture.node?.port.postMessage(id);
-  else if (enabled && id) share();
-  showMic();
+  if (!id || run !== group) releaseMic();
+  run = group;
+  if (request !== id) capture?.node?.port.postMessage(id);
+  request = id;
+  syncMic();
 }
 async function loadMicrophone() {
   const code = `registerProcessor('microphone', class extends AudioWorkletProcessor {
@@ -81,32 +89,48 @@ async function loadMicrophone() {
   try { await ac.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
 }
 button.onclick = () => {
-  if (enabled) return mute(false);
-  enabled = true; failed = false;
-  try { listen(); } catch { return mute(true); }
-  if (request) share();
-  showMic();
+  muted = !!capture;
+  failed = false;
+  try { if (muted) sessionStorage.setItem(muteKey, '1'); else sessionStorage.removeItem(muteKey); } catch {}
+  // A browser may require a gesture to resume Web Audio after a reload.
+  if (!muted && request) { try { listen(); } catch { failed = true; } }
+  syncMic();
 };
 async function share() {
   const current = capture = {};
+  const fail = () => {
+    if (capture !== current) return;
+    failed = true;
+    syncMic();
+  };
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     if (current !== capture) { stream.getTracks().forEach(t => t.stop()); return; }
     current.stream = stream;
-    if (ac.sampleRate !== 48000 || !stream.getAudioTracks().some(t => t.readyState === 'live')) return mute(true);
-    const ended = () => { if (current === capture) mute(true); };
-    stream.getAudioTracks().forEach(t => t.onended = ended);
+    if (!stream.getAudioTracks().some(t => t.readyState === 'live')) return fail();
+    stream.getAudioTracks().forEach(t => t.onended = fail);
+    listen();
+    if (ac.sampleRate !== 48000) return fail();
     if (!worklet) worklet = loadMicrophone().catch(e => { worklet = null; throw e; });
     await worklet;
-    if (current !== capture) return;
+    if (capture !== current) return;
     const node = current.node = new AudioWorkletNode(ac, 'microphone', { channelCount: 1, channelCountMode: 'explicit', processorOptions: { id: request } });
-    node.onprocessorerror = ended;
-    node.port.onmessage = e => { if (capture === current && ws.bufferedAmount < 32768) say(e.data); };
+    node.onprocessorerror = fail;
+    node.port.onmessage = e => {
+      if (capture !== current || ws.readyState !== 1 || ws.bufferedAmount >= 32768) return;
+      if (!current.live) { current.live = true; clearTimeout(current.timeout); showMic(); }
+      say(e.data);
+    };
     current.source = ac.createMediaStreamSource(stream);
     current.source.connect(node); node.connect(ac.destination); // its output is silent
-  } catch { if (current === capture) mute(true); }
+    // Some browsers grant the track but keep the audio context suspended.
+    // Silence still produces packets. A missing first packet needs a retry.
+    current.timeout = setTimeout(fail, 3000);
+  } catch { fail(); }
 }
-window.addEventListener('pagehide', () => mute(false));
+document.addEventListener('visibilitychange', syncMic);
+window.addEventListener('pagehide', () => { away = true; syncMic(); });
+window.addEventListener('pageshow', () => { away = false; syncMic(); });
 // another page has the screen: this one waits until somebody wants it here
 let taken = false;
 addEventListener('pointerdown', () => { if (taken) { taken = false; open(); } }, true);
