@@ -42,6 +42,9 @@ ok "the quick settings" "[ -n \"$A\" ] && [ -n \"$R\" ] && [ -n \"$(spot 'Open A
 run "quick; tap $A; tap $R; key 4; wait 200; tap 360 900; quick; tap 360 100; wait 200; tap 360 800"
 ok "what is chosen there counts, and the app goes on" "grep -qx meter=1 $P && grep -qx fps=90 $P && [ \"\$(came)\" = 'down 0: 0@360,900|up 0: 0@360,900|down 0: 0@360,800|up 0: 0@360,800' ]"
 sed -i '/^meter=/d; /^fps=/d' $P
+# it is as big as other windows of the computer and not as the picture: so many pixels of the monitor to an inch, whatever one of the device is there. It follows when the window gets another size, and what is closed stays closed
+run "quick; views; key 4; wait 200; quick 160 1; views; spread 200 1.5; views; key 4; wait 200; spread 160 1; views"
+H=$(grep -a 'W views: .* "Settings" size' $T/log | sed -E 's/.* [0-9]+,[0-9]+ [0-9]+x([0-9]+) .*/\1/' | paste -sd' '); ok "the quick settings do not grow with the picture ($H)" "[ '$H' = '72 36 45' ]"
 
 # the layer in which a map is made: it is above the app, which hears nothing of what is pressed and clicked there
 has() { [ "$(paste -sd'|' $K)" = "$1" ]; }
@@ -145,6 +148,15 @@ HAND = """<script>onload = async () => {
   // it repeats while it is held
   const hold = (to, code, key, o) => { for (const repeat of [false, true, true]) press(to, code, key, { ...o, repeat }); };
   const part = (n, g) => { all.length = 0; g(); r.push(n + ': ' + all.join(', ')); };
+  if (!web) {
+    // Start sound in the same gesture, even on a browser where opening the device takes time.
+    window.AudioContext = class { constructor() { all.push('audio'); } };
+    c.setPointerCapture = () => {};
+    all.length = 0;
+    c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    if (all.map(s => s.split(' ').slice(0, 2).join(' ')).join(', ') !== 't 0, audio, sound, t 1') r.push('first touch: ' + all.join(', '));
+  }
   c.focus();
   part('a letter', () => { hold(c, 'KeyW', 'w'); lift(c, 'KeyW', 'w'); });
   part('a key without one', () => { hold(c, 'Tab', 'Tab'); lift(c, 'Tab', 'Tab'); });
@@ -175,6 +187,14 @@ HAND = """<script>onload = async () => {
     rect(0, 2); rect(1, 3); hears('frame 1');
     rect(0, 4); hears('frame 2');
     rect(2, 5); // not part of either complete picture
+    // Quick settings arrive independently of the picture that is still in pieces.
+    const pane = new ArrayBuffer(20);
+    new Uint16Array(pane).set([0, 1, 2, 1, 1, 1]);
+    new Uint32Array(pane, 12).set([1, 0xff00002a]);
+    hears(pane);
+    if (at('o').hidden || at('o').getContext('2d').getImageData(0, 0, 1, 1).data[0] !== 42) r.push('missing panel');
+    hears(new Uint16Array([0, 1]).buffer);
+    if (!at('o').hidden) r.push('panel left open');
     await frame();
     const reds = () => Array.from(c.getContext('2d').getImageData(0, 0, 3, 1).data).filter((_, i) => i % 4 === 0).join();
     if (reds() !== '4,3,1' || all.join() !== 'ok,paint 2') r.push('batch: ' + reds() + ' ' + all);

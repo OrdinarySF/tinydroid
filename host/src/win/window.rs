@@ -4,6 +4,7 @@ use super::api::*;
 use crate::bar;
 use crate::gamepad::{self, Pad};
 use super::{carry, one};
+use tinydroid_core::fw::view::Pane;
 use tinydroid_core::gfx::geom::IRect;
 use tinydroid_core::machine::Machine;
 use tinydroid_core::tr;
@@ -230,6 +231,7 @@ fn layout() {
     // without the row below the edge (`fill`)
     t.client = (r.r, if t.big { (r.b - 1).max(0) } else { r.b });
     t.at = inside((t.client.0, t.client.1 - if t.big { 0 } else { t.bar }), t.dev);
+    unsafe { along(); }
 }
 /// Where a device of this size is seen in so much room
 fn inside((cw, ch): (i32, i32), (w, h): (i32, i32)) -> Rect {
@@ -332,6 +334,53 @@ unsafe fn draw_bar(dc: H) {
         SetDIBitsToDevice(dc, l, top, (r - l) as u32, h as u32, 0, 0, 0, h as u32, px.as_ptr(), &about, 0);
     }
 }
+/// So many pixels are an inch in other windows (160: one for each of their points), and so many are as wide as one of the device. The quick settings are as big as the first says.
+pub fn inch() -> (i32, f32) { let t = s(); (t.bar * 160 / 44, if fits() { 1. } else { (t.at.r - t.at.l).max(1) as f32 / t.dev.0.max(1) as f32 }) }
+/// What lies above the picture, in pixels of the monitor: a window of its own that belongs to this one, because the graphics card draws into another one by itself. Nobody can click on it, so
+/// clicks and fingers arrive below. 0: there is none; then where its lower right corner is on the device, and its size
+static mut PANE: (H, [i32; 4]) = (0, [0; 4]);
+pub fn over(p: Option<&Pane>) -> bool {
+    let t = s();
+    unsafe {
+        let (w, at) = &mut *std::ptr::addr_of_mut!(PANE);
+        let f = far("user32.dll", c"UpdateLayeredWindow");
+        let Some(p) = p.filter(|p| t.shown && !t.leaving && f != 0 && p.w > 0 && p.h > 0 && p.px.len() == (p.w * p.h) as usize) else {
+            if *w != 0 { DestroyWindow(*w); *w = 0; }
+            return false;
+        };
+        // it has alpha, the mouse goes through it, it never gets the keys, and it is not in the bar of tasks
+        if *w == 0 { *w = CreateWindowExW(0x0808_00a0, wide("STATIC").as_ptr(), std::ptr::null(), 0x8000_0000, 0, 0, p.w, p.h, t.wnd, 0, GetModuleHandleW(std::ptr::null()), 0); }
+        if *w == 0 { return false; }
+        *at = [p.r, p.b, p.w, p.h];
+        let i = Bmi { size: 40, w: p.w, h: -p.h, planes: 1, bits: 32, comp: 0, image: 0, xp: 0, yp: 0, used: 0, imp: 0, mask: [0; 3] };
+        let (dc, mut px) = (CreateCompatibleDC(0), 0usize);
+        let bmp = if dc == 0 { 0 } else { CreateDIBSection(dc, &i, 0, &mut px, 0, 0) };
+        let mut ok = false;
+        if bmp != 0 && px != 0 {
+            // red and blue change places
+            for (to, v) in std::slice::from_raw_parts_mut(px as *mut u32, p.px.len()).iter_mut().zip(p.px) { *to = v.swap_bytes() >> 8 | v & 0xff00_0000; }
+            let old = SelectObject(dc, bmp);
+            let f: unsafe extern "system" fn(H, H, *const Point, *const Point, H, *const Point, u32, *const u32, u32) -> i32 = std::mem::transmute(f);
+            // AC_SRC_OVER, all of it, AC_SRC_ALPHA; ULW_ALPHA
+            ok = f(*w, 0, &corner(*at), &Point { x: p.w, y: p.h }, dc, &Point { x: 0, y: 0 }, 0, &0x01ff_0000, 2) != 0;
+            SelectObject(dc, old);
+        }
+        if bmp != 0 { DeleteObject(bmp); }
+        if dc != 0 { DeleteDC(dc); }
+        if ok { ShowWindow(*w, 8); } else { DestroyWindow(*w); *w = 0; }
+        ok
+    }
+}
+/// Where it is on the desktop
+unsafe fn corner([r, b, w, h]: [i32; 4]) -> Point {
+    let t = s();
+    let k = |v: i32, a: i32, d: i32| (v as f32 * a as f32 / d.max(1) as f32).round() as i32;
+    let mut p = Point { x: t.at.l + k(r, t.at.r - t.at.l, t.dev.0) - w, y: t.at.t + k(b, t.at.b - t.at.t, t.dev.1) - h };
+    ClientToScreen(t.wnd, &mut p);
+    p
+}
+/// The window is somewhere else, or has another size.
+unsafe fn along() { let (w, at) = *std::ptr::addr_of!(PANE); if w != 0 { let p = corner(at); SetWindowPos(w, 0, p.x, p.y, 0, 0, 0x15); } }
 /// Does it fill the monitor?
 pub fn filled() -> bool { s().big }
 /// Full screen, or a window again
@@ -439,6 +488,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             return 0;
         }
         0x14 => return 1,
+        0x03 => along(),
         0x05 => {
             if a == 1 { t.unpad(); }
             // the size it had before it was maximized may be that of a device that stood
@@ -841,6 +891,7 @@ pub fn next(args: &[String]) -> ! {
         AllowSetForegroundWindow(GetProcessId(t.next));
         if !t.shown { TerminateProcess(GetCurrentProcess(), 0); }
         t.leaving = true;
+        over(None);
         carry::rest();
         // the next one needs the memory more than we do
         super::mem::give_all();

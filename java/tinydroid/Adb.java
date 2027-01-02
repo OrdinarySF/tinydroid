@@ -309,6 +309,7 @@ final class Adb {
         if (to != null && (n != null || !to.main.isEmpty()) && Atm.get().rather("open " + to.file + " " + (n != null ? i : new Intent(i).setClassName(to.pkg, to.main)).toUri(Intent.URI_INTENT_SCHEME))) { return 0; }
         final long t = SystemClock.uptimeMillis();
         int r = Atm.get().start(i, i.getType(), null, -1);
+        if (r == ActivityManager.START_ABORTED) return fail("Error: Activity not started. " + Probe.alone());
         if (r == 3) e.append("Warning: Activity not started, intent has been delivered to currently running top-most instance.\n");
         if (r < 0) return fail("Error: Activity not started, unable to resolve " + i);
         // (in another process it says "Status:" there: droid.rs)
@@ -499,7 +500,7 @@ final class Adb {
         int n = o.length();
         int r = start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(x.pkg, x.main));
         o.setLength(n);
-        e.setLength(0);
+        if (r == 0) e.setLength(0); else o.setLength(0);
         return r;
     }
     private int dump(String[] a) throws Exception {
