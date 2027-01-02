@@ -134,10 +134,13 @@ c, t = sys.argv[1:]; got, end = {}, threading.Event()
 # in the place of the device: it keeps what it is told
 DEV = """<script>
 window.all = [];
-window.microphoneTest = { opened: 0, stopped: 0 };
+window.microphoneTest = { opened: 0, stopped: 0, closed: 0 };
+Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' });
+Object.defineProperty(navigator, 'audioSession', { value: { type: 'auto' } });
 Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia() {
   microphoneTest.opened++;
-  return Promise.resolve({ getTracks: () => [{ stop() { microphoneTest.stopped++; } }] });
+  const track = { readyState: 'live', stop() { microphoneTest.stopped++; } };
+  return Promise.resolve({ getTracks: () => [track], getAudioTracks: () => [track] });
 } } });
 window.pad = { mapping: 'standard', connected: true, index: 0, buttons: [{ pressed: false }], axes: [0, 0] };
 Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] });
@@ -167,12 +170,28 @@ HAND = """<script>onload = async () => {
     if (counts.opened !== 2 || counts.stopped !== 2) r.push('microphone mute');
     hears('mic 0 9'); mic.click();
     // Start sound in the same gesture, even on a browser where opening the device takes time.
-    window.AudioContext = class { constructor() { all.push('audio'); } };
+    window.AudioContext = class {
+      constructor() { all.push('audio'); this.sampleRate = 48000; this.audioWorklet = { addModule() {} }; }
+      createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      close() { counts.closed++; return Promise.resolve(); }
+    };
+    window.AudioWorkletNode = class {
+      constructor(context, name, options) { counts.outputs = options.numberOfOutputs; this.port = { postMessage() {} }; }
+      connect() { counts.speaker = true; }
+      disconnect() {}
+    };
     c.setPointerCapture = () => {};
     all.length = 0;
     c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
     c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
     if (all.map(s => s.split(' ').slice(0, 2).join(' ')).join(', ') !== 't 0, audio, sound, t 1') r.push('first touch: ' + all.join(', '));
+    // On a phone recording must not start a player. Once the last recorder
+    // is gone, the volume buttons should control media again.
+    hears('mic 11 11');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (counts.outputs !== 0 || counts.speaker || navigator.audioSession.type !== 'play-and-record') r.push('microphone output');
+    hears('mic 0 11');
+    if (counts.stopped !== 3 || counts.closed !== 1 || navigator.audioSession.type !== 'playback') r.push('microphone release');
   }
   c.focus();
   part('a letter', () => { hold(c, 'KeyW', 'w'); lift(c, 'KeyW', 'w'); });

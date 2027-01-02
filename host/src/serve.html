@@ -14,8 +14,29 @@ canvas.lie{height:auto;width:min(calc(100vw - 48px),calc((100dvh - 150px) * var(
 const $ = i => document.getElementById(i), c = $('c'), g = c.getContext('2d', { alpha: false });
 let ws, img, px, down = false, last = '', typing = false, half = false;
 const say = m => ws.readyState === 1 && ws.send(m);
-let ac, heard = 0;
-const listen = () => {
+// On iOS the page can keep using call volume after the microphone stops.
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let ac, heard = 0, renew = false;
+function audioMode(starting = false, reset = false) {
+  if (!ios) return;
+  const active = !document.hidden && !away && !taken && ws?.readyState === 1;
+  let type = 'auto';
+  if (active && capture?.stream) type = 'play-and-record';
+  else if (active && !capture && (ac || starting)) type = 'playback';
+  try {
+    const session = navigator.audioSession;
+    if (!session) return;
+    if (reset && type === 'playback') session.type = 'auto';
+    if (session.type !== type) session.type = type;
+  } catch {} // Some browsers choose the mode themselves.
+}
+const listen = (touch = false) => {
+  // A touch can reopen an idle output even when autoplay is blocked.
+  // Leave an ongoing sound alone.
+  const fresh = touch && renew && !capture && ac && heard <= ac.currentTime;
+  if (fresh) { ac.close().catch(() => {}); ac = null; renew = false; }
+  audioMode(true, fresh);
   if (!ac || ac.state === 'closed') {
     ac = new AudioContext({ sampleRate: 48000 });
     heard = 0; worklet = null; say('sound');
@@ -27,7 +48,9 @@ const hear = d => {   // 48 kHz, left and right in turn; pieces follow each othe
   const n = d.length / 2, b = ac.createBuffer(2, n, 48000), l = b.getChannelData(0), r = b.getChannelData(1), t = ac.currentTime;
   for (let i = 0; i < n; i++) { l[i] = d[2 * i] / 32768; r[i] = d[2 * i + 1] / 32768; }
   if (heard < t + .01) heard = t + .06; else if (heard > t + .4) return;
-  const s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(heard); heard += n / 48000;
+  const s = ac.createBufferSource(); s.buffer = b;
+  if (ios) s.onended = () => s.disconnect();
+  s.connect(ac.destination); s.start(heard); heard += n / 48000;
 };
 // Only an active, Android-authorized recording needs an input track.
 // The browser decides whether to ask permission. Remember only a deliberate mute.
@@ -44,9 +67,11 @@ function releaseMic() {
   const old = capture; capture = null;
   if (!old) return;
   clearTimeout(old.timeout);
-  old.stream?.getTracks().forEach(t => t.stop());
+  old.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
   old.source?.disconnect();
   if (old.node) { old.node.port.onmessage = null; old.node.port.postMessage(0); old.node.disconnect(); }
+  if (old.input) old.input.close().catch(() => {});
+  if (ios && old.stream) renew = true;
 }
 function syncMic() {
   if (!request || !canRecord || muted || failed || away || document.hidden || taken || ws?.readyState !== 1) {
@@ -54,6 +79,7 @@ function syncMic() {
     releaseMic();
     if (request && hadTrack && ws?.readyState === 1) say('mute');
   } else if (!capture) share();
+  audioMode();
   showMic();
 }
 function microphone(id, group) {
@@ -63,7 +89,7 @@ function microphone(id, group) {
   request = id;
   syncMic();
 }
-async function loadMicrophone() {
+async function loadMicrophone(context) {
   const code = `registerProcessor('microphone', class extends AudioWorkletProcessor {
     constructor(options) {
       super(); this.id = options.processorOptions.id; this.at = 0;
@@ -86,7 +112,7 @@ async function loadMicrophone() {
     }
   });`;
   const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-  try { await ac.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+  try { await context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
 }
 button.onclick = () => {
   muted = !!capture;
@@ -104,25 +130,43 @@ async function share() {
     syncMic();
   };
   try {
+    audioMode(); // Let the browser choose while permission is pending.
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (current !== capture) { stream.getTracks().forEach(t => t.stop()); return; }
+    if (current !== capture) {
+      stream.getTracks().forEach(t => t.stop());
+      if (!capture && ios) { renew = true; audioMode(false, true); }
+      return;
+    }
     current.stream = stream;
     if (!stream.getAudioTracks().some(t => t.readyState === 'live')) return fail();
     stream.getAudioTracks().forEach(t => t.onended = fail);
     listen();
-    if (ac.sampleRate !== 48000) return fail();
-    if (!worklet) worklet = loadMicrophone().catch(e => { worklet = null; throw e; });
-    await worklet;
+    // On iOS closing the input context must not stop an app's own sound.
+    let input = ac;
+    if (ios) {
+      input = current.input = new AudioContext({ sampleRate: 48000 });
+      if (input.state === 'suspended' || input.state === 'interrupted') input.resume().catch(() => {});
+    }
+    if (input.sampleRate !== 48000) return fail();
+    if (ios) await loadMicrophone(input);
+    else {
+      if (!worklet) worklet = loadMicrophone(input).catch(e => { worklet = null; throw e; });
+      await worklet;
+    }
     if (capture !== current) return;
-    const node = current.node = new AudioWorkletNode(ac, 'microphone', { channelCount: 1, channelCountMode: 'explicit', processorOptions: { id: request } });
+    // Even a silent connection to the speaker can put a player on the lock screen.
+    const node = current.node = new AudioWorkletNode(input, 'microphone', {
+      numberOfOutputs: ios ? 0 : 1, channelCount: 1, channelCountMode: 'explicit', processorOptions: { id: request }
+    });
     node.onprocessorerror = fail;
     node.port.onmessage = e => {
       if (capture !== current || ws.readyState !== 1 || ws.bufferedAmount >= 32768) return;
       if (!current.live) { current.live = true; clearTimeout(current.timeout); showMic(); }
       say(e.data);
     };
-    current.source = ac.createMediaStreamSource(stream);
-    current.source.connect(node); node.connect(ac.destination); // its output is silent
+    current.source = input.createMediaStreamSource(stream);
+    current.source.connect(node);
+    if (!ios) node.connect(input.destination); // its output is silent
     // Some browsers grant the track but keep the audio context suspended.
     // Silence still produces packets. A missing first packet needs a retry.
     current.timeout = setTimeout(fail, 3000);
@@ -135,7 +179,7 @@ window.addEventListener('pageshow', () => { away = false; syncMic(); });
 let taken = false;
 addEventListener('pointerdown', () => { if (taken) { taken = false; open(); } }, true);
 function open() {
-  ws = new WebSocket('ws://' + location.host + '/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = () => { if (canRecord) say('microphone'); if (ac) say('sound'); resetPad(); resumePad(); };
+  ws = new WebSocket('ws://' + location.host + '/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = () => { if (canRecord) say('microphone'); if (ac) { audioMode(); say('sound'); } resetPad(); resumePad(); };
   ws.onclose = () => { microphone(0, 0); resetPad(); if (taken) { $('m').textContent = `[[Another page shows the screen now. Click here to have it back.]]`; return; } $('m').textContent = `[[Disconnected, trying again]]`; setTimeout(open, 400); };
   ws.addEventListener('message', e => { if (typeof e.data === 'string' && e.data.startsWith('url http') && confirm(`[[An app wants to open this page in the browser:]]\n\n` + e.data.slice(4, 304))) window.open(e.data.slice(4), '_blank', 'noopener'); });
   ws.onmessage = e => {
@@ -190,7 +234,7 @@ const at = e => { const r = c.getBoundingClientRect(), k = Math.min(r.width / c.
 let tapped = [0, 0];
 const place = ([l, t, r, b]) => { if (b - t > c.height / 7) [l, t, b] = [tapped[0], tapped[1] - 20, tapped[1] + 20]; const q = c.getBoundingClientRect(), k = Math.min(q.width / c.width, q.height / c.height), s = $('t').style; s.left = q.left + (q.width - k * c.width) / 2 + l * k + 'px'; s.top = q.top + (q.height - k * c.height) / 2 + t * k + 'px'; s.height = Math.max(8, (b - t) * k) + 'px'; };
 c.onmousedown = e => { if (typing) e.preventDefault(); };
-c.onpointerdown = e => { if (e.button) return; if (half) { $('t').blur(); $('t').focus(); } down = true; tapped = at(e).split(' ').map(Number); c.setPointerCapture(e.pointerId); say('t 0 ' + at(e)); listen(); };
+c.onpointerdown = e => { if (e.button) return; if (half) { $('t').blur(); $('t').focus(); } down = true; tapped = at(e).split(' ').map(Number); c.setPointerCapture(e.pointerId); say('t 0 ' + at(e)); listen(true); };
 c.onpointermove = e => down && say('t 2 ' + at(e));
 c.onpointerup = e => { if (down) { down = false; say('t 1 ' + at(e)); } };
 c.onpointercancel = e => { if (down) { down = false; say('t 3 ' + at(e)); } };
